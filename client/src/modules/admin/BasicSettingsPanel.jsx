@@ -4,6 +4,7 @@ import WeatherLocation from "../../components/WeatherLocation.jsx";
 import {
   getAdminSettings, setAdminSettings,
   getAdminModules, setModuleEnabled,
+  exportClanData,
 } from "../../api.js";
 import { usePolling } from "../../realtime.js";
 
@@ -22,6 +23,7 @@ export default function BasicSettingsPanel({ onSaved }) {
   const [saved, setSaved] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [siteUrl, setSiteUrl] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   const refresh = useCallback(async () => {
     const [s, mods] = await Promise.all([getAdminSettings(), getAdminModules()]);
@@ -75,6 +77,26 @@ export default function BasicSettingsPanel({ onSaved }) {
     await setModuleEnabled(name, enabled);
     window.dispatchEvent(new Event("fh:modules-changed"));
     refresh();
+  }
+
+  async function downloadExport() {
+    setExporting(true);
+    try {
+      const data = await exportClanData();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `clanboard-${data.format}-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setExporting(false);
+    }
   }
 
   const preview = familyName.trim() ? `${familyName.trim()} Clanboard` : "Clanboard";
@@ -135,6 +157,17 @@ export default function BasicSettingsPanel({ onSaved }) {
             );
           })}
         </div>
+      </div>
+
+      <div className="card">
+        <h3 style={{ marginTop: 0 }}>Data export</h3>
+        <div className="small muted" style={{ marginBottom: "0.6rem" }}>
+          Download a portable JSON copy of this clan's members, tasks, lists,
+          calendars, billing records, and audit history.
+        </div>
+        <button className="primary" onClick={downloadExport} disabled={exporting}>
+          {exporting ? "Preparing…" : "Export clan data"}
+        </button>
       </div>
 
       <div className="card">

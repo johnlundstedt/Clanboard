@@ -13,15 +13,19 @@ export function bindWsBroadcast(fn: WsHook): void {
   wsBroadcast = fn;
 }
 
-export function notify(table: string, payload: Record<string, unknown> = {}): void {
-  changeLog.record(table);
-  wsBroadcast?.(table, payload);
+export function notify(
+  table: string,
+  payload: Record<string, unknown> = {},
+  clanId = 1
+): void {
+  changeLog.record(table, clanId);
+  wsBroadcast?.(table, { ...payload, clanId });
 }
 
-export const notifyList = () => notify("lists");
-export const notifyTasks = () => notify("tasks");
-export const notifyMealPlan = () => notify("meal_plan");
-export const notifyCalendar = () => notify("calendar");
-export const notifyUsers = () => notify("users");
-export const notifyModules = () => notify("modules");
-export const notifyDashboard = () => notify("dashboard");
+export const notifyList = (clanId = 1) => notify("lists", {}, clanId);
+export const notifyTasks = (clanId = 1) => notify("tasks", {}, clanId);
+export const notifyMealPlan = (clanId = 1) => notify("meal_plan", {}, clanId);
+export const notifyCalendar = (clanId = 1) => notify("calendar", {}, clanId);
+export const notifyUsers = (clanId = 1) => notify("users", {}, clanId);
+export const notifyModules = (clanId = 1) => notify("modules", {}, clanId);
+export const notifyDashboard = (clanId = 1) => notify("dashboard", {}, clanId);

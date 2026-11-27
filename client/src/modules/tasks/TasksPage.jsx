@@ -87,7 +87,7 @@ export default function TasksPage({ user, memberId, member, taskTarget, onTaskTa
   // keep them out of the assignee picker, the member filter bar, and the
   // per-member due counters.
   const taskMembers = useMemo(
-    () => members.filter((m) => !m.system_account),
+    () => members.filter((m) => !m.system_account && !m.is_kiosk),
     [members]
   );
 

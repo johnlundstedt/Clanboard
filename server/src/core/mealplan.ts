@@ -29,7 +29,7 @@ export function weekEndStr(start: string): string {
   return `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, "0")}-${String(end.getDate()).padStart(2, "0")}`;
 }
 
-export async function getWeek(db: DbClient, start: string | undefined) {
+export async function getWeek(db: DbClient, start: string | undefined, clanId = 1) {
   if (!start) throw badRequest("start (YYYY-MM-DD) is required");
 
   // Match the old handler's date math rather than "fixing" it: days are added
@@ -39,24 +39,38 @@ export async function getWeek(db: DbClient, start: string | undefined) {
   const rows = await db
     .select()
     .from(mealPlan)
-    .where(between(mealPlan.date, start, end))
+    .where(and(eq(mealPlan.clanId, clanId), between(mealPlan.date, start, end)))
     .orderBy(mealPlan.date)
     .all();
 
   return { start, end, entries: rows.map(mapEntryRow), slots: SLOTS };
 }
 
-export async function setEntry(db: DbClient, date: string, slot: string, text: string | undefined) {
+export async function setEntry(
+  db: DbClient,
+  date: string,
+  slot: string,
+  text: string | undefined,
+  clanId = 1
+) {
   if (!SLOTS.includes(slot)) throw badRequest("invalid meal slot");
 
   const value = (text || "").trim();
   if (!value) {
-    await db.delete(mealPlan).where(and(eq(mealPlan.date, date), eq(mealPlan.mealSlot, slot))).run();
+    await db
+      .delete(mealPlan)
+      .where(
+        and(eq(mealPlan.clanId, clanId), eq(mealPlan.date, date), eq(mealPlan.mealSlot, slot))
+      )
+      .run();
   } else {
     await db
       .insert(mealPlan)
-      .values({ date, mealSlot: slot, text: value })
-      .onConflictDoUpdate({ target: [mealPlan.date, mealPlan.mealSlot], set: { text: sql`excluded.text` } })
+      .values({ clanId, date, mealSlot: slot, text: value })
+      .onConflictDoUpdate({
+        target: [mealPlan.clanId, mealPlan.date, mealPlan.mealSlot],
+        set: { text: sql`excluded.text` },
+      })
       .run();
   }
   return { ok: true };

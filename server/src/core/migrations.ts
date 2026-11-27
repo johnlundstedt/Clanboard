@@ -133,7 +133,12 @@ export async function applyMigrationStatements(
       }
     }
     const sql = opts.idempotent ? idempotentize(raw) : raw;
-    await runStatement(db, sql);
+    try {
+      await runStatement(db, sql);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Migration statement failed: ${sql}\n${detail}`);
+    }
     count += 1;
   }
   return count;

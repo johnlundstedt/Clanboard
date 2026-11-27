@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { getSetting, setSetting } from "./db.js";
-import { membersRoles, modules, roleModules, taskAssignees, userModules, users } from "../schema.js";
+import { auditEntries, clans, membersRoles, modules, roleModules, taskAssignees, userModules, users } from "../schema.js";
 import { badRequest, notFound } from "./errors.js";
 import { publicUser, hashPassword, validateNewPassword, generateTemporaryPassword, normalizeTheme, resetPassword, type AuthUserRow } from "./auth.js";
 import { emailConfigured, sendTemporaryPasswordEmail, sendWelcomeEmail } from "./email.js";
@@ -12,6 +12,8 @@ import {
   setMemberModule,
   type RoleWire,
 } from "./members.js";
+import { DEFAULT_HOLIDAY_LOOKAHEAD_DAYS } from "./holidays.js";
+import { assertAnotherAdminRemains, getClanOwner, syncClanOwnerEmail } from "./ownership.js";
 
 export { getRole, listRoleGrants, roleWithGrants } from "./members.js";
 
@@ -103,24 +105,40 @@ function defaultRoleModule(name: string) {
 }
 
 // Seed the default family roles on a fresh database (called at migrate time).
-export async function seedDefaultRoles(db: DbClient) {
-  const count = await db.select({ n: sql`COUNT(*)` }).from(membersRoles).get();
-  if (count?.n) return;
-
-  for (const [roleName, roleCfg] of Object.entries(DEFAULT_ROLES)) {
-    const inserted = await db
-      .insert(membersRoles)
-      .values({ name: roleName })
-      .returning({ id: membersRoles.id })
+export async function seedDefaultRoles(db: DbClient, clanId?: number) {
+  const clanIds =
+    clanId === undefined
+      ? (await db.select({ id: clans.id }).from(clans).all()).map((r) => r.id)
+      : [clanId];
+  for (const id of clanIds) {
+    const count = await db
+      .select({ n: sql`COUNT(*)` })
+      .from(membersRoles)
+      .where(eq(membersRoles.clanId, id))
       .get();
-    for (const [moduleName, moduleCfg] of Object.entries(roleCfg)) {
-      const caps = Object.fromEntries(
-        (CAPS[moduleName] || []).map((c) => [c, moduleCfg[c] === true])
-      );
-      await db
-        .insert(roleModules)
-        .values({ roleId: inserted.id, name: moduleName, enabled: true, caps: JSON.stringify(caps) })
-        .run();
+    if (count?.n) continue;
+
+    for (const [roleName, roleCfg] of Object.entries(DEFAULT_ROLES)) {
+      const inserted = await db
+        .insert(membersRoles)
+        .values({ clanId: id, name: roleName })
+        .returning({ id: membersRoles.id })
+        .get();
+      for (const [moduleName, moduleCfg] of Object.entries(roleCfg)) {
+        const caps = Object.fromEntries(
+          (CAPS[moduleName] || []).map((c) => [c, moduleCfg[c] === true])
+        );
+        await db
+          .insert(roleModules)
+          .values({
+            clanId: id,
+            roleId: inserted.id,
+            name: moduleName,
+            enabled: true,
+            caps: JSON.stringify(caps),
+          })
+          .run();
+      }
     }
   }
 }
@@ -128,20 +146,30 @@ export async function seedDefaultRoles(db: DbClient) {
 // Rename a role in place, keeping its id: every member assigned to it, and
 // every capability grant, follows the rename untouched. A no-op unless the old
 // name is there and the new one is free, so it is safe to run at every boot.
-export async function renameRole(db: DbClient, from: string, to: string) {
-  const taken = await db
-    .select({ id: membersRoles.id })
-    .from(membersRoles)
-    .where(eq(membersRoles.name, to))
-    .get();
-  if (taken) return;
-  const old = await db
-    .select({ id: membersRoles.id })
-    .from(membersRoles)
-    .where(eq(membersRoles.name, from))
-    .get();
-  if (!old) return;
-  await db.update(membersRoles).set({ name: to }).where(eq(membersRoles.id, old.id)).run();
+export async function renameRole(db: DbClient, from: string, to: string, clanId?: number) {
+  const clanIds =
+    clanId === undefined
+      ? (await db.select({ id: clans.id }).from(clans).all()).map((r) => r.id)
+      : [clanId];
+  for (const id of clanIds) {
+    const taken = await db
+      .select({ id: membersRoles.id })
+      .from(membersRoles)
+      .where(and(eq(membersRoles.clanId, id), eq(membersRoles.name, to)))
+      .get();
+    if (taken) continue;
+    const old = await db
+      .select({ id: membersRoles.id })
+      .from(membersRoles)
+      .where(and(eq(membersRoles.clanId, id), eq(membersRoles.name, from)))
+      .get();
+    if (!old) continue;
+    await db
+      .update(membersRoles)
+      .set({ name: to })
+      .where(and(eq(membersRoles.id, old.id), eq(membersRoles.clanId, id)))
+      .run();
+  }
 }
 
 interface ModuleBody {
@@ -175,20 +203,24 @@ export interface AdminSettings {
   lists_autodelete_minutes: number;
   email_configured: boolean;
   site_url: string | null;
+  holiday_lookahead_days: number;
 }
 
-export async function getAdminSettings(db: DbClient): Promise<AdminSettings> {
+export async function getAdminSettings(db: DbClient, clanId = 1): Promise<AdminSettings> {
   return {
-    family_name: await getSetting(db, "family_name"),
-    latitude: await getSetting(db, "latitude"),
-    longitude: await getSetting(db, "longitude"),
-    weather_location: await getSetting(db, "weather_location"),
-    weather_units: (await getSetting(db, "weather_units")) || "metric",
-    tasks_enable_categories: (await getSetting(db, "tasks_enable_categories")) !== "0",
-    lists_autodelete_enabled: (await getSetting(db, "lists_autodelete_enabled")) === "1",
-    lists_autodelete_minutes: Number(await getSetting(db, "lists_autodelete_minutes")) || 60,
+    family_name: await getSetting(db, "family_name", clanId),
+    latitude: await getSetting(db, "latitude", clanId),
+    longitude: await getSetting(db, "longitude", clanId),
+    weather_location: await getSetting(db, "weather_location", clanId),
+    weather_units: (await getSetting(db, "weather_units", clanId)) || "metric",
+    tasks_enable_categories: (await getSetting(db, "tasks_enable_categories", clanId)) !== "0",
+    lists_autodelete_enabled: (await getSetting(db, "lists_autodelete_enabled", clanId)) === "1",
+    lists_autodelete_minutes: Number(await getSetting(db, "lists_autodelete_minutes", clanId)) || 60,
     email_configured: await emailConfigured(db),
-    site_url: await getSetting(db, "site_url"),
+    site_url: await getSetting(db, "site_url", clanId),
+    holiday_lookahead_days:
+      Number(await getSetting(db, "holiday_lookahead_days", clanId)) ||
+      DEFAULT_HOLIDAY_LOOKAHEAD_DAYS,
   };
 }
 
@@ -198,71 +230,111 @@ function flagToStorage(value: unknown, current: string | null): string | null {
 }
 
 // Apply basic household settings. Empty lat/lon clears the value (null).
-export async function updateAdminSettings(db: DbClient, body: Partial<AdminSettings> & Record<string, unknown>) {
-  const { family_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url } = body;
-  if (family_name !== undefined) await setSetting(db, "family_name", String(family_name));
-  if (latitude !== undefined) await setSetting(db, "latitude", latitude === "" || latitude == null ? null : String(latitude));
-  if (longitude !== undefined) await setSetting(db, "longitude", longitude === "" || longitude == null ? null : String(longitude));
-  if (weather_location !== undefined) await setSetting(db, "weather_location", String(weather_location));
+export async function updateAdminSettings(
+  db: DbClient,
+  body: Partial<AdminSettings> & Record<string, unknown>,
+  clanId = 1
+) {
+  const { family_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url, holiday_lookahead_days } = body;
+  if (family_name !== undefined) await setSetting(db, "family_name", String(family_name), clanId);
+  if (latitude !== undefined) await setSetting(db, "latitude", latitude === "" || latitude == null ? null : String(latitude), clanId);
+  if (longitude !== undefined) await setSetting(db, "longitude", longitude === "" || longitude == null ? null : String(longitude), clanId);
+  if (weather_location !== undefined) await setSetting(db, "weather_location", String(weather_location), clanId);
   if (weather_units !== undefined) {
     const units = ["imperial", "metric", "both"].includes(String(weather_units)) ? String(weather_units) : "metric";
-    await setSetting(db, "weather_units", units);
+    await setSetting(db, "weather_units", units, clanId);
   }
   if (tasks_enable_categories !== undefined) {
-    await setSetting(db, "tasks_enable_categories", flagToStorage(tasks_enable_categories, await getSetting(db, "tasks_enable_categories")));
+    await setSetting(db, "tasks_enable_categories", flagToStorage(tasks_enable_categories, await getSetting(db, "tasks_enable_categories", clanId)), clanId);
   }
   if (lists_autodelete_enabled !== undefined) {
-    await setSetting(db, "lists_autodelete_enabled", flagToStorage(lists_autodelete_enabled, await getSetting(db, "lists_autodelete_enabled")));
+    await setSetting(db, "lists_autodelete_enabled", flagToStorage(lists_autodelete_enabled, await getSetting(db, "lists_autodelete_enabled", clanId)), clanId);
   }
   if (lists_autodelete_minutes !== undefined) {
     const minutes = Math.max(1, Math.floor(Number(lists_autodelete_minutes)));
-    await setSetting(db, "lists_autodelete_minutes", Number.isFinite(minutes) ? String(minutes) : "60");
+    await setSetting(db, "lists_autodelete_minutes", Number.isFinite(minutes) ? String(minutes) : "60", clanId);
   }
   if (site_url !== undefined) {
-    await setSetting(db, "site_url", site_url === "" || site_url == null ? null : String(site_url).trim());
+    await setSetting(db, "site_url", site_url === "" || site_url == null ? null : String(site_url).trim(), clanId);
+  }
+  if (holiday_lookahead_days !== undefined) {
+    const days = Math.floor(Number(holiday_lookahead_days));
+    const clampDays = Number.isFinite(days)
+      ? Math.min(3650, Math.max(1, days))
+      : DEFAULT_HOLIDAY_LOOKAHEAD_DAYS;
+    await setSetting(db, "holiday_lookahead_days", String(clampDays), clanId);
   }
 }
 
 // --- Module toggles ----------------------------------------------------------
-export async function setModuleEnabled(db: DbClient, name: string, enabled: unknown) {
-  await db.update(modules).set({ enabled: Boolean(enabled) }).where(eq(modules.name, name)).run();
+export async function setModuleEnabled(db: DbClient, name: string, enabled: unknown, clanId = 1) {
+  await db
+    .update(modules)
+    .set({ enabled: Boolean(enabled) })
+    .where(and(eq(modules.clanId, clanId), eq(modules.name, name)))
+    .run();
 }
 
 // --- Roles -------------------------------------------------------------------
-export async function listRoles(db: DbClient) {
-  const rows = await db.select().from(membersRoles).orderBy(membersRoles.id).all();
+export async function listRoles(db: DbClient, clanId = 1) {
+  const rows = await db
+    .select()
+    .from(membersRoles)
+    .where(eq(membersRoles.clanId, clanId))
+    .orderBy(membersRoles.id)
+    .all();
   const roles: RoleWire[] = [];
   for (const row of rows) {
-    const r = await roleWithGrants(db, { id: row.id, name: row.name, modules: [] });
+    const r = await roleWithGrants(db, { id: row.id, name: row.name, modules: [] }, clanId);
     if (r) roles.push(r);
   }
   return roles;
 }
 
-export async function createRole(db: DbClient, name: string | undefined, modulesBody: unknown) {
+export async function createRole(
+  db: DbClient,
+  name: string | undefined,
+  modulesBody: unknown,
+  clanId = 1
+) {
   if (!name || !name.trim()) throw badRequest("name is required");
-  const clash = await db.select().from(membersRoles).where(sql`name = ${name.trim()} COLLATE BINARY`).get();
+  const clash = await db
+    .select()
+    .from(membersRoles)
+    .where(and(eq(membersRoles.clanId, clanId), sql`name = ${name.trim()} COLLATE BINARY`))
+    .get();
   if (clash) throw badRequest("A role with that name already exists");
   const inserted = await db
     .insert(membersRoles)
-    .values({ name: name.trim() })
+    .values({ clanId, name: name.trim() })
     .returning({ id: membersRoles.id, name: membersRoles.name })
     .get();
   for (const m of normalizeModules(modulesBody)) {
     await db
       .insert(roleModules)
-      .values({ roleId: inserted.id, name: m.name, enabled: m.enabled, caps: JSON.stringify(m.caps) })
+      .values({
+        clanId,
+        roleId: inserted.id,
+        name: m.name,
+        enabled: m.enabled,
+        caps: JSON.stringify(m.caps),
+      })
       .run();
   }
-  return roleWithGrants(db, { id: inserted.id, name: inserted.name, modules: [] }) as Promise<RoleWire>;
+  return roleWithGrants(
+    db,
+    { id: inserted.id, name: inserted.name, modules: [] },
+    clanId
+  ) as Promise<RoleWire>;
 }
 
 export async function updateRole(
   db: DbClient,
   id: number,
-  body: { name?: string; modules?: unknown }
+  body: { name?: string; modules?: unknown },
+  clanId = 1
 ): Promise<RoleWire> {
-  const role = await getRole(db, id);
+  const role = await getRole(db, id, clanId);
   if (!role) throw notFound("Role not found");
   const { name, modules: modulesBody } = body;
   if (name !== undefined) {
@@ -270,28 +342,54 @@ export async function updateRole(
     const clash = await db
       .select()
       .from(membersRoles)
-      .where(and(sql`name = ${name.trim()} COLLATE BINARY`, sql`id != ${id}`))
+      .where(
+        and(
+          eq(membersRoles.clanId, clanId),
+          sql`name = ${name.trim()} COLLATE BINARY`,
+          sql`id != ${id}`
+        )
+      )
       .get();
     if (clash) throw badRequest("A role with that name already exists");
-    await db.update(membersRoles).set({ name: name.trim() }).where(eq(membersRoles.id, id)).run();
+    await db
+      .update(membersRoles)
+      .set({ name: name.trim() })
+      .where(and(eq(membersRoles.id, id), eq(membersRoles.clanId, clanId)))
+      .run();
   }
   if (modulesBody !== undefined) {
-    await db.delete(roleModules).where(eq(roleModules.roleId, id)).run();
+    await db
+      .delete(roleModules)
+      .where(and(eq(roleModules.roleId, id), eq(roleModules.clanId, clanId)))
+      .run();
     for (const m of normalizeModules(modulesBody)) {
       await db
         .insert(roleModules)
-        .values({ roleId: id, name: m.name, enabled: m.enabled, caps: JSON.stringify(m.caps) })
+        .values({
+          clanId,
+          roleId: id,
+          name: m.name,
+          enabled: m.enabled,
+          caps: JSON.stringify(m.caps),
+        })
         .run();
     }
   }
-  const updated = await getRole(db, id);
-  return (await roleWithGrants(db, updated)) as RoleWire;
+  const updated = await getRole(db, id, clanId);
+  return (await roleWithGrants(db, updated, clanId)) as RoleWire;
 }
 
-export async function deleteRole(db: DbClient, id: number) {
-  const role = await getRole(db, id);
+export async function deleteRole(db: DbClient, id: number, clanId = 1) {
+  const role = await getRole(db, id, clanId);
   if (!role) throw notFound("Role not found");
-  await db.delete(membersRoles).where(eq(membersRoles.id, id)).run();
+  await db
+    .delete(roleModules)
+    .where(and(eq(roleModules.roleId, id), eq(roleModules.clanId, clanId)))
+    .run();
+  await db
+    .delete(membersRoles)
+    .where(and(eq(membersRoles.id, id), eq(membersRoles.clanId, clanId)))
+    .run();
 }
 
 // --- Members -----------------------------------------------------------------
@@ -319,8 +417,19 @@ function snakeUser(u: typeof users.$inferSelect): AuthUserRow {
   };
 }
 
-export async function listMembers(db: DbClient) {
-  const rows = await db.select().from(users).orderBy(users.id).all();
+export async function listMembers(db: DbClient, clanId = 1) {
+  const rows = await db
+    .select()
+    .from(users)
+    .where(
+      and(
+        eq(users.clanId, clanId),
+        eq(users.isKiosk, false),
+        eq(users.systemAccount, false)
+      )
+    )
+    .orderBy(users.id)
+    .all();
   return rows.map((u) => publicUser(snakeUser(u)));
 }
 
@@ -371,14 +480,20 @@ async function loginEmailFor(
 async function insertMember(
   db: DbClient,
   body: MemberBody,
-  opts: { mustChangePassword?: boolean } = {}
+  opts: { mustChangePassword?: boolean } = {},
+  clanId = 1
 ) {
   const { name, password } = body;
   if (!name || !name.trim()) throw badRequest("name is required");
   const email = await loginEmailFor(db, body, null);
+  if (body.role_id) {
+    const role = await getRole(db, Number(body.role_id), clanId);
+    if (!role) throw badRequest("Role not found");
+  }
   return db
     .insert(users)
     .values({
+      clanId,
       name: name.trim(),
       photoUrl: body.photo_url || null,
       birthday: body.birthday || null,
@@ -387,8 +502,8 @@ async function insertMember(
       navScope: body.nav_scope || "all",
       theme: normalizeTheme(body.theme),
       isAdmin: !!body.is_admin,
-      isKiosk: !!body.is_kiosk,
-      systemAccount: !!body.system_account,
+      isKiosk: false,
+      systemAccount: false,
       passwordHash: password ? hashPassword(password) : null,
       email,
       loginEnabled: !!body.login_enabled,
@@ -399,16 +514,15 @@ async function insertMember(
     .get();
 }
 
-export async function createMember(db: DbClient, body: MemberBody) {
+export async function createMember(db: DbClient, body: MemberBody, clanId = 1) {
   const { password } = body;
-  // A login-enabled member with no admin-chosen password gets a generated
-  // temporary password mailed to them separately from the welcome note.
   const issueTemp = !!body.login_enabled && !password;
   const tempPassword = issueTemp ? generateTemporaryPassword() : null;
   const row = await insertMember(
     db,
     { ...body, password: password ?? tempPassword ?? undefined },
-    { mustChangePassword: issueTemp }
+    { mustChangePassword: issueTemp },
+    clanId
   );
   if (body.login_enabled && row.email) {
     if (tempPassword) {
@@ -421,12 +535,30 @@ export async function createMember(db: DbClient, body: MemberBody) {
   return publicUser(snakeUser(row));
 }
 
-export async function updateMember(db: DbClient, id: number, body: MemberBody) {
-  const existing = await db.select().from(users).where(eq(users.id, id)).get();
+export async function updateMember(db: DbClient, id: number, body: MemberBody, clanId = 1, actorUserId?: number) {
+  const where = and(eq(users.id, id), eq(users.clanId, clanId));
+  const existing = await db.select().from(users).where(where).get();
   if (!existing) throw notFound("Not found");
-  const { name, photo_url, birthday, gender, role_id, nav_scope, theme, is_admin, is_kiosk, system_account, password, login_enabled } = body;
+  const owner = await getClanOwner(db, clanId);
+  if (existing.isAdmin && body.is_admin === false) {
+    await assertAnotherAdminRemains(db, clanId, id);
+  }
+  if (owner?.id === id) {
+    if (body.is_admin === false) throw badRequest("Transfer ownership before removing admin rights");
+    if (body.login_enabled === false) {
+      throw badRequest("Transfer ownership before disabling the owner's login");
+    }
+  }
+  if (body.role_id) {
+    const role = await getRole(db, Number(body.role_id), clanId);
+    if (!role) throw badRequest("Role not found");
+  }
+  const { name, photo_url, birthday, gender, role_id, nav_scope, theme, is_admin, password, login_enabled } = body;
+  const nextRoleId = role_id !== undefined ? (role_id ? Number(role_id) : null) : existing.roleId;
+  const nextIsAdmin = is_admin !== undefined ? !!is_admin : existing.isAdmin;
 
   const email = await loginEmailFor(db, body, existing.email);
+  if (email && email !== existing.email) await syncClanOwnerEmail(db, clanId, id, email);
   const enablingLogin = login_enabled !== undefined ? !!login_enabled : !!existing.loginEnabled;
   const justEnabled = enablingLogin && !existing.loginEnabled;
 
@@ -441,7 +573,7 @@ export async function updateMember(db: DbClient, id: number, body: MemberBody) {
     await db
       .update(users)
       .set({ passwordHash: hashPassword(pw), mustChangePassword: needsPassword })
-      .where(eq(users.id, id))
+      .where(where)
       .run();
     if (needsPassword) tempPassword = pw;
   }
@@ -453,16 +585,16 @@ export async function updateMember(db: DbClient, id: number, body: MemberBody) {
       photoUrl: photo_url !== undefined ? photo_url : existing.photoUrl,
       birthday: birthday !== undefined ? birthday : existing.birthday,
       gender: gender !== undefined ? gender : existing.gender,
-      roleId: role_id !== undefined ? (role_id ? Number(role_id) : null) : existing.roleId,
+      roleId: nextRoleId,
       navScope: nav_scope !== undefined ? nav_scope : existing.navScope,
       theme: theme !== undefined ? normalizeTheme(theme) : existing.theme,
-      isAdmin: is_admin !== undefined ? !!is_admin : existing.isAdmin,
-      isKiosk: is_kiosk !== undefined ? !!is_kiosk : existing.isKiosk,
-      systemAccount: system_account !== undefined ? !!system_account : existing.systemAccount,
+      isAdmin: nextIsAdmin,
+      isKiosk: existing.isKiosk,
+      systemAccount: existing.systemAccount,
       email,
       loginEnabled: login_enabled !== undefined ? !!login_enabled : existing.loginEnabled,
     })
-    .where(eq(users.id, id))
+    .where(where)
     .run();
 
   // When login is newly enabled, welcome the member by email exactly like
@@ -477,32 +609,51 @@ export async function updateMember(db: DbClient, id: number, body: MemberBody) {
     }
   }
 
-  const updated = await db.select().from(users).where(eq(users.id, id)).get();
+  const updated = await db.select().from(users).where(where).get();
   if (!updated) throw notFound("Not found");
+
+  if (
+    actorUserId &&
+    (updated.roleId !== existing.roleId || updated.isAdmin !== existing.isAdmin)
+  ) {
+    await db.insert(auditEntries).values({
+      clanId,
+      actorType: "member",
+      actorId: actorUserId,
+      action: "clan.member.role_change",
+      targetType: "member",
+      targetId: updated.id,
+      oldValues: JSON.stringify({ roleId: existing.roleId, isAdmin: existing.isAdmin }),
+      newValues: JSON.stringify({ roleId: updated.roleId, isAdmin: updated.isAdmin }),
+    }).run();
+  }
+
   return publicUser(snakeUser(updated));
 }
 
 // Admin action: clear lockout state so the member can sign in again.
-export async function unlockMember(db: DbClient, id: number) {
-  const existing = await db.select().from(users).where(eq(users.id, id)).get();
+export async function unlockMember(db: DbClient, id: number, clanId = 1) {
+  const where = and(eq(users.id, id), eq(users.clanId, clanId));
+  const existing = await db.select().from(users).where(where).get();
   if (!existing) throw notFound("Not found");
   await db
     .update(users)
     .set({ locked: false, failedAttempts: 0 })
-    .where(eq(users.id, id))
+    .where(where)
     .run();
   return publicUser(snakeUser({ ...existing, locked: false, failedAttempts: 0 }));
 }
 
 // Admin action: issue a fresh random temporary password, mail it, and force a
 // change on the member's next sign-in (also clears any lockout).
-export async function resetMemberPassword(db: DbClient, id: number) {
-  const existing = await db.select().from(users).where(eq(users.id, id)).get();
+export async function resetMemberPassword(db: DbClient, id: number, clanId = 1) {
+  const where = and(eq(users.id, id), eq(users.clanId, clanId));
+  const existing = await db.select().from(users).where(where).get();
   if (!existing) throw notFound("Not found");
   if (!existing.email) throw badRequest("This member has no email address to send a password to");
   const password = generateTemporaryPassword();
-  await resetPassword(db, id, password);
   await sendTemporaryPasswordEmail(db, existing.email, password, "reset");
+  await resetPassword(db, id, password, true, clanId);
   return publicUser(
     snakeUser({
       ...existing,
@@ -514,24 +665,52 @@ export async function resetMemberPassword(db: DbClient, id: number) {
   );
 }
 
-export async function deleteMember(db: DbClient, id: number) {
-  await db.delete(taskAssignees).where(eq(taskAssignees.userId, id)).run();
-  await db.delete(users).where(eq(users.id, id)).run();
+export async function deleteMember(db: DbClient, id: number, clanId = 1) {
+  await memberExists(db, id, clanId);
+  const member = await db.select().from(users).where(and(eq(users.id, id), eq(users.clanId, clanId))).get();
+  if (!member) throw notFound("Not found");
+  const owner = await getClanOwner(db, clanId);
+  if (owner?.id === id) throw badRequest("Transfer ownership before deleting the owner");
+  if (member.isAdmin) await assertAnotherAdminRemains(db, clanId, id);
+  await db
+    .delete(taskAssignees)
+    .where(and(eq(taskAssignees.clanId, clanId), eq(taskAssignees.userId, id)))
+    .run();
+  await db
+    .delete(userModules)
+    .where(and(eq(userModules.clanId, clanId), eq(userModules.userId, id)))
+    .run();
+  await db.delete(users).where(and(eq(users.id, id), eq(users.clanId, clanId))).run();
 }
 
 // --- Per-member module access -------------------------------------------------
-export async function getMemberModules(db: DbClient, userId: number) {
-  const rows = await db.select({ name: userModules.name, enabled: userModules.enabled }).from(userModules).where(eq(userModules.userId, userId)).all();
+export async function getMemberModules(db: DbClient, userId: number, clanId = 1) {
+  await memberExists(db, userId, clanId);
+  const rows = await db
+    .select({ name: userModules.name, enabled: userModules.enabled })
+    .from(userModules)
+    .where(and(eq(userModules.clanId, clanId), eq(userModules.userId, userId)))
+    .all();
   return { overrides: Object.fromEntries(rows.map((o) => [o.name, !!o.enabled])) };
 }
 
 // enabled=false disables for this member, true enables, null clears the override.
-export async function setMemberModules(db: DbClient, userId: number, moduleName: string, enabled: unknown) {
-  await setMemberModule(db, userId, moduleName, enabled === undefined ? null : enabled);
+export async function setMemberModules(
+  db: DbClient,
+  userId: number,
+  moduleName: string,
+  enabled: unknown,
+  clanId = 1
+) {
+  await setMemberModule(db, userId, moduleName, enabled === undefined ? null : enabled, clanId);
 }
 
-export async function memberExists(db: DbClient, id: number) {
-  const row = await db.select({ id: users.id }).from(users).where(eq(users.id, id)).get();
+export async function memberExists(db: DbClient, id: number, clanId = 1) {
+  const row = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, id), eq(users.clanId, clanId)))
+    .get();
   if (!row) throw notFound("Not found");
   return row;
 }

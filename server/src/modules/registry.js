@@ -1,5 +1,7 @@
 import { Hono } from "hono";
+import { listWritableClanIds } from "../core/clan-status.js";
 import { ensureModuleRow, isModuleEnabled } from "../core/db.js";
+import { getDb, getScope, requireWritableClan } from "../web/helpers.js";
 
 // Each module file exports: { name, migrate(db), app, navLabel, jobs? }
 // `app` is a Hono router; `jobs` is an optional array of
@@ -45,8 +47,10 @@ export function mountModules(parent, opts = {}) {
       return next();
     });
     if (authenticated) sub.use("*", authenticated);
+    sub.use("*", requireWritableClan());
     sub.use("*", async (c, next) => {
-      if (!(await isModuleEnabled(activeDb, mod.name))) {
+      const scope = getScope(c);
+      if (!(await isModuleEnabled(getDb(c), mod.name, scope.clanId))) {
         return c.json({ error: "Module disabled" }, 404);
       }
       return next();
@@ -57,20 +61,28 @@ export function mountModules(parent, opts = {}) {
   }
 }
 
+async function runJobForClans(mod, job) {
+  if (!activeDb) return;
+  const clanIds = await listWritableClanIds(activeDb);
+  for (const clanId of clanIds) {
+    if (!(await isModuleEnabled(activeDb, mod.name, clanId))) continue;
+    try {
+      await job.run(clanId);
+    } catch (err) {
+      console.error(`[${mod.name}/${job.name}/${clanId}]`, err);
+    }
+  }
+}
+
 // Run every module's background jobs once, on demand. The Workers `scheduled`
 // entry uses this instead of the container's in-proc timers, so both backends
-// share the exact same job definitions. Each job is guarded by its module's
-// enabled flag (matching startModuleJobs) and failures never take down a
-// sibling job.
+// share the exact same job definitions. Each job runs once per writable clan,
+// guarded by that clan's module-enabled flag, and failures never take down a
+// sibling job or clan.
 export async function runModuleJobs() {
   for (const mod of modules) {
-    if (!(await isModuleEnabled(activeDb, mod.name))) continue;
     for (const job of mod.jobs || []) {
-      try {
-        await job.run();
-      } catch (err) {
-        console.error(`[${mod.name}/${job.name}]`, err);
-      }
+      await runJobForClans(mod, job);
     }
   }
 }
@@ -78,23 +90,21 @@ export async function runModuleJobs() {
 export function startModuleJobs() {
   for (const mod of modules) {
     for (const job of mod.jobs || []) {
-      const timer = setInterval(async () => {
-        if (await isModuleEnabled(activeDb, mod.name)) {
-          job.run().catch((err) => console.error(`[${mod.name}/${job.name}]`, err));
-        }
+      const timer = setInterval(() => {
+        runJobForClans(mod, job).catch((err) => console.error(`[${mod.name}/${job.name}]`, err));
       }, job.intervalMs);
       timer.unref?.();
     }
   }
 }
 
-export async function listModulesStatus() {
+export async function listModulesStatus(clanId = 1) {
   const statuses = [];
   for (const m of modules) {
     statuses.push({
       name: m.name,
       navLabel: m.navLabel,
-      enabled: await isModuleEnabled(activeDb, m.name),
+      enabled: await isModuleEnabled(activeDb, m.name, clanId),
       jobs: (m.jobs || []).map((j) => ({ name: j.name, intervalMs: j.intervalMs })),
     });
   }

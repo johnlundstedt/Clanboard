@@ -7,6 +7,7 @@ import {
   contentTypeForKey,
   parsePhotoDataUrl,
   photoKey,
+  isPhotoKeyForClan,
   type StorageAdapter,
 } from "../src/core/storage.js";
 import { createFsStorage } from "../src/core/storage-fs.js";
@@ -56,16 +57,25 @@ describe("core/storage helpers", () => {
     expect(() => parsePhotoDataUrl(`data:image/png;base64,${big}`)).toThrow("photo too large (max 5MB)");
   });
 
-  it("photoKey builds timestamped server-side keys", () => {
-    expect(photoKey("John Smith!", "png")).toMatch(/^\d+-john-smith\.png$/);
-    expect(photoKey(undefined, "jpg")).toMatch(/^\d+-photo\.jpg$/);
-    expect(photoKey("!!!", "png")).toMatch(/^\d+-photo\.png$/);
+  it("photoKey builds clan-prefixed timestamped server-side keys", () => {
+    expect(photoKey(1, "John Smith!", "png")).toMatch(/^clan\/1\/\d+-john-smith\.png$/);
+    expect(photoKey(2, undefined, "jpg")).toMatch(/^clan\/2\/\d+-photo\.jpg$/);
+    expect(photoKey(3, "!!!", "png")).toMatch(/^clan\/3\/\d+-photo\.png$/);
+    expect(() => photoKey(0, "Amy", "jpg")).toThrow("Invalid clan id");
   });
 
   it("photoKey keeps the returned URL stable between calls (pure slug)", () => {
-    const a = photoKey("Amy", "jpg").replace(/^\d+-/, "");
-    const b = photoKey("Amy", "jpg").replace(/^\d+-/, "");
+    const a = photoKey(1, "Amy", "jpg").replace(/clan\/1\/\d+-/, "");
+    const b = photoKey(1, "Amy", "jpg").replace(/clan\/1\/\d+-/, "");
     expect(a).toBe(b);
+  });
+
+  it("isPhotoKeyForClan enforces the tenant prefix", () => {
+    expect(isPhotoKeyForClan("clan/1/123-amy.jpg", 1)).toBe(true);
+    expect(isPhotoKeyForClan("clan/2/123-amy.jpg", 1)).toBe(false);
+    expect(isPhotoKeyForClan("clan/1/123-amy.jpg", 2)).toBe(false);
+    expect(isPhotoKeyForClan("clan/1/nested/amy.jpg", 1)).toBe(false);
+    expect(isPhotoKeyForClan("clan/1/../amy.jpg", 1)).toBe(false);
   });
 });
 
@@ -87,13 +97,14 @@ describe("core/storage fs backend", () => {
     storage = createFsStorage(root);
   });
 
-  it("round-trips a file with content-type from the key", async () => {
-    await storage.put("a.png", PNG, "image/png");
-    const got = await storage.get("a.png");
+  it("round-trips a clan-prefixed file with content-type from the key", async () => {
+    const key = photoKey(2, "Ada", "png");
+    await storage.put(key, PNG, "image/png");
+    const got = await storage.get(key);
     expect(got).not.toBeNull();
     expect(Buffer.from(got!.bytes).equals(Buffer.from(PNG))).toBe(true);
     expect(got!.contentType).toBe("image/png");
-    expect(existsSync(join(root, "a.png"))).toBe(true);
+    expect(existsSync(join(root, "clan", "2"))).toBe(true);
   });
 
   it("returns null for missing keys", async () => {
@@ -118,14 +129,12 @@ describe("core/storage fs backend", () => {
     rmSync(saved);
   });
 
-  it("treats keys as untrusted: traversal cannot escape the root", async () => {
-    await storage.put("../../escape.png", PNG, "image/png");
+  it("treats keys as untrusted: traversal is rejected", async () => {
+    await storage.put("clan/1/../../escape.png", PNG, "image/png");
     expect(existsSync(join(parent, "escape.png"))).toBe(false);
-    // a hostile read maps to a different (sanitized) key, so it can't reach
-    // the real file
-    await storage.put("safe.png", PNG, "image/png");
-    expect(await storage.get("../../safe.png")).toBeNull();
-    expect((await storage.get("safe.png"))?.bytes).toBeDefined();
+    expect(await storage.get("clan/1/../../escape.png")).toBeNull();
+    await storage.put("clan/1/safe.png", PNG, "image/png");
+    expect((await storage.get("clan/1/safe.png"))?.bytes).toBeDefined();
   });
 });
 

@@ -1,7 +1,7 @@
 import { and, eq, exists, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { getSetting, setSetting } from "./db.js";
-import { taskAssignees, taskCategories, taskOccurrences, tasks, users } from "../schema.js";
+import { clans, taskAssignees, taskCategories, taskOccurrences, tasks, users } from "../schema.js";
 import { badRequest, forbidden, notFound } from "./errors.js";
 import { hasCap, canAssign, type LoggedInUser } from "./caps.js";
 import { autoAssignIcon } from "../modules/tasks/icon-catalog.js";
@@ -115,7 +115,8 @@ function mapCategoryRow(c: typeof taskCategories.$inferSelect): CategoryWire {
 export async function listTasks(
   db: DbClient,
   user: LoggedInUser,
-  query: { user_id?: string | number; timezone?: string } = {}
+  query: { user_id?: string | number; timezone?: string } = {},
+  clanId = 1
 ) {
   const requestedUser = query.user_id ? Number(query.user_id) : null;
 
@@ -123,7 +124,7 @@ export async function listTasks(
     throw forbidden("Your role doesn't allow viewing that member's tasks.");
   }
 
-  await materializeTaskOccurrences(db, { timezone: query.timezone });
+  await materializeTaskOccurrences(db, { timezone: query.timezone, clanId });
 
   const canViewAll = await hasCap(db, user, "tasks", "view_others");
   const userId = requestedUser || (!canViewAll ? user.id : null);
@@ -132,14 +133,23 @@ export async function listTasks(
     .select()
     .from(tasks)
     .where(
-      userId
-        ? exists(
-            db
-              .select({ one: sql`1` })
-              .from(taskAssignees)
-              .where(and(eq(taskAssignees.taskId, tasks.id), eq(taskAssignees.userId, userId)))
-          )
-        : undefined
+      and(
+        eq(tasks.clanId, clanId),
+        userId
+          ? exists(
+              db
+                .select({ one: sql`1` })
+                .from(taskAssignees)
+                .where(
+                  and(
+                    eq(taskAssignees.clanId, clanId),
+                    eq(taskAssignees.taskId, tasks.id),
+                    eq(taskAssignees.userId, userId)
+                  )
+                )
+            )
+          : undefined
+      )
     )
     .orderBy(sql`due_at IS NULL`, tasks.dueAt, tasks.id)
     .all();
@@ -147,9 +157,10 @@ export async function listTasks(
   const today = query.timezone ? todayStr(query.timezone) : todayStr();
   const wired = await annotateTodayOccurrences(
     db,
-    await attachAssignees(db, rows.map(mapTaskRow)),
+    await attachAssignees(db, rows.map(mapTaskRow), clanId),
     today,
-    query.timezone
+    query.timezone,
+    clanId
   );
   // Stamp the canonical "today" (the same day the schedule and occurrence
   // annotations were computed against) on every row so the client buckets the
@@ -160,9 +171,9 @@ export async function listTasks(
 }
 
 // Task settings flags (admin-managed); any authenticated user may read them.
-export async function taskSettings(db: DbClient) {
+export async function taskSettings(db: DbClient, clanId = 1) {
   return {
-    enable_categories: (await getSetting(db, "tasks_enable_categories")) !== "0",
+    enable_categories: (await getSetting(db, "tasks_enable_categories", clanId)) !== "0",
   };
 }
 
@@ -172,23 +183,26 @@ function normalizeUserIds(value: unknown): number[] {
   return [...new Set(list.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
 }
 
-async function setAssignees(db: DbClient, taskId: number, userIds: unknown) {
+async function setAssignees(db: DbClient, taskId: number, userIds: unknown, clanId: number) {
   const ids = normalizeUserIds(userIds);
-  await db.delete(taskAssignees).where(eq(taskAssignees.taskId, taskId)).run();
+  await db
+    .delete(taskAssignees)
+    .where(and(eq(taskAssignees.taskId, taskId), eq(taskAssignees.clanId, clanId)))
+    .run();
   if (ids.length) {
     await db
       .insert(taskAssignees)
-      .values(ids.map((userId) => ({ taskId, userId })))
+      .values(ids.map((userId) => ({ clanId, taskId, userId })))
       .onConflictDoNothing()
       .run();
   }
 }
 
-async function defaultCategoryId(db: DbClient): Promise<number | null> {
+async function defaultCategoryId(db: DbClient, clanId: number): Promise<number | null> {
   const def = await db
     .select({ id: taskCategories.id })
     .from(taskCategories)
-    .where(eq(taskCategories.isDefault, true))
+    .where(and(eq(taskCategories.clanId, clanId), eq(taskCategories.isDefault, true)))
     .orderBy(taskCategories.id)
     .limit(1)
     .get();
@@ -196,6 +210,7 @@ async function defaultCategoryId(db: DbClient): Promise<number | null> {
   const first = await db
     .select({ id: taskCategories.id })
     .from(taskCategories)
+    .where(eq(taskCategories.clanId, clanId))
     .orderBy(taskCategories.id)
     .limit(1)
     .get();
@@ -203,10 +218,16 @@ async function defaultCategoryId(db: DbClient): Promise<number | null> {
 }
 
 // Reject when the request may not assign to the given user ids (self →
-// assign_self, anyone else → assign_others).
-async function assertCanAssign(db: DbClient, user: LoggedInUser, userIds: number[]) {
+// assign_self, anyone else → assign_others). A target outside the caller's
+// clan is never assignable, whatever the role grants say.
+async function assertCanAssign(db: DbClient, user: LoggedInUser, userIds: number[], clanId: number) {
   for (const id of userIds) {
-    if (!(await canAssign(db, user, id))) {
+    const target = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.id, id), eq(users.clanId, clanId)))
+      .get();
+    if (!target || !(await canAssign(db, user, id))) {
       throw forbidden("Your role doesn't allow assigning tasks to that person.");
     }
   }
@@ -214,15 +235,15 @@ async function assertCanAssign(db: DbClient, user: LoggedInUser, userIds: number
 
 // Attach assignees/category names to wire tasks, mirroring the old raw-SQL
 // join helpers. Adds `assignees`, `assigned_to`, `category_name`.
-async function attachAssignees(db: DbClient, tasksOut: TaskWire[]): Promise<TaskWire[]> {
+async function attachAssignees(db: DbClient, tasksOut: TaskWire[], clanId: number): Promise<TaskWire[]> {
   if (!tasksOut.length) return tasksOut;
   const ids = tasksOut.map((t) => t.id);
 
   const assignees = await db
     .select({ task_id: taskAssignees.taskId, user_id: taskAssignees.userId, name: users.name })
     .from(taskAssignees)
-    .innerJoin(users, eq(taskAssignees.userId, users.id))
-    .where(inArray(taskAssignees.taskId, ids))
+    .innerJoin(users, and(eq(taskAssignees.userId, users.id), eq(users.clanId, clanId)))
+    .where(and(eq(taskAssignees.clanId, clanId), inArray(taskAssignees.taskId, ids)))
     .orderBy(users.id)
     .all();
   const byTask = new Map<number, { id: number; name: string }[]>();
@@ -238,7 +259,7 @@ async function attachAssignees(db: DbClient, tasksOut: TaskWire[]): Promise<Task
     const cats = await db
       .select({ id: taskCategories.id, name: taskCategories.name })
       .from(taskCategories)
-      .where(inArray(taskCategories.id, catIds))
+      .where(and(eq(taskCategories.clanId, clanId), inArray(taskCategories.id, catIds)))
       .all();
     for (const c of cats) catNames.set(c.id, c.name);
   }
@@ -266,7 +287,8 @@ export async function annotateTodayOccurrences(
   db: DbClient,
   tasksOut: TaskWire[],
   today: string,
-  timezone?: string
+  timezone?: string,
+  clanId = 1
 ): Promise<TaskWire[]> {
   if (!tasksOut.length) return tasksOut;
   const occs = await db
@@ -277,7 +299,13 @@ export async function annotateTodayOccurrences(
       skippedAt: taskOccurrences.skippedAt,
     })
     .from(taskOccurrences)
-    .where(eq(taskOccurrences.occurrenceDate, today))
+    .where(
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.occurrenceDate, today),
+        inArray(taskOccurrences.taskId, tasksOut.map((t) => t.id))
+      )
+    )
     .all();
   const byTask = new Map<number, { completedAt: string | null; reviewedAt: string | null }>();
   for (const o of occs) {
@@ -333,7 +361,7 @@ const MATERIALIZE_WATERMARK = "task_occ_materialized_through";
 // Cap each multi-row insert: D1's SQLite binds at most 100 variables per
 // statement (3 per date row), so long daily windows are flushed in chunks
 // well below that.
-const MATERIALIZE_BATCH_ROWS = 30;
+const MATERIALIZE_BATCH_ROWS = 20;
 
 // Materialize per-day instance rows for every recurring task, and roll a
 // completed row forward to its next occurrence once its own day has passed.
@@ -343,22 +371,51 @@ const MATERIALIZE_BATCH_ROWS = 30;
 // view needs.
 export async function materializeTaskOccurrences(
   db: DbClient,
-  opts: { task_id?: number; timezone?: string } = {}
+  opts: { task_id?: number; timezone?: string; clanId?: number } = {}
 ): Promise<{ inserted: number; advanced: number }> {
+  // Background jobs call without a clan and sweep every tenant; request paths
+  // pass the validated scope so one clan's reads never materialize another's.
+  const clanIds =
+    opts.clanId === undefined
+      ? (await db.select({ id: clans.id }).from(clans).all()).map((r) => r.id)
+      : [opts.clanId];
+  let inserted = 0;
+  let advanced = 0;
+  for (const clanId of clanIds) {
+    const result = await materializeClanTaskOccurrences(db, { ...opts, clanId });
+    inserted += result.inserted;
+    advanced += result.advanced;
+  }
+  return { inserted, advanced };
+}
+
+async function materializeClanTaskOccurrences(
+  db: DbClient,
+  opts: { task_id?: number; timezone?: string; clanId: number }
+): Promise<{ inserted: number; advanced: number }> {
+  const clanId = opts.clanId;
   const today = todayStr(opts.timezone);
   const through = addDays(today, MATERIALIZE_LOOKAHEAD_DAYS);
   const from = addDays(today, -MATERIALIZE_BACKFILL_DAYS);
 
   const rows =
     opts.task_id !== undefined
-      ? await db.select().from(tasks).where(eq(tasks.id, opts.task_id)).all()
-      : await db.select().from(tasks).where(isNotNull(tasks.recurrenceType)).all();
+      ? await db
+          .select()
+          .from(tasks)
+          .where(and(eq(tasks.clanId, clanId), eq(tasks.id, opts.task_id)))
+          .all()
+      : await db
+          .select()
+          .from(tasks)
+          .where(and(eq(tasks.clanId, clanId), isNotNull(tasks.recurrenceType)))
+          .all();
 
   // A watermark lets the near-daily read paths skip everything an earlier pass
   // already materialized: each new day only adds a handful of new dates to
   // insert instead of re-walking the whole lookahead window.
   const watermark =
-    opts.task_id === undefined ? await getSetting(db, MATERIALIZE_WATERMARK) : null;
+    opts.task_id === undefined ? await getSetting(db, MATERIALIZE_WATERMARK, clanId) : null;
 
   let inserted = 0;
   let advanced = 0;
@@ -366,7 +423,7 @@ export async function materializeTaskOccurrences(
     if (!dates.length) return;
     const res = await db
       .insert(taskOccurrences)
-      .values(dates.map((occurrenceDate) => ({ taskId, occurrenceDate, completedAt: null })))
+      .values(dates.map((occurrenceDate) => ({ clanId, taskId, occurrenceDate, completedAt: null })))
       .onConflictDoNothing()
       .run();
     inserted += Number(
@@ -442,7 +499,7 @@ export async function materializeTaskOccurrences(
           dueAt: next,
           ...(task.completedAt ? { completedAt: null, reviewedAt: null } : {}),
         })
-        .where(eq(tasks.id, task.id))
+        .where(and(eq(tasks.id, task.id), eq(tasks.clanId, clanId)))
         .run();
       task.dueAt = next;
       task.completedAt = null;
@@ -458,7 +515,11 @@ export async function materializeTaskOccurrences(
     if (rollable && task.recurrenceType && !task.dueAt) {
       const next = nextOccurrence(rec, addDays(today, -1));
       if (next && next <= through && withinRange(rec, next)) {
-        await db.update(tasks).set({ dueAt: next }).where(eq(tasks.id, task.id)).run();
+        await db
+          .update(tasks)
+          .set({ dueAt: next })
+          .where(and(eq(tasks.id, task.id), eq(tasks.clanId, clanId)))
+          .run();
         task.dueAt = next;
       }
     }
@@ -467,7 +528,7 @@ export async function materializeTaskOccurrences(
   // The whole lookahead window is covered now; remember it so the next pass
   // (normally a no-op on the read paths) doesn't re-walk the same dates.
   if (opts.task_id === undefined) {
-    await setSetting(db, MATERIALIZE_WATERMARK, through);
+    await setSetting(db, MATERIALIZE_WATERMARK, through, clanId);
   }
   return { inserted, advanced };
 }
@@ -475,15 +536,20 @@ export async function materializeTaskOccurrences(
 // Per-day audit read: every scheduled instance for `date` (YYYY-MM-DD),
 // completed or not, with assignees. Used today by scripts/tests and later by
 // the "review yesterday's tasks" UI.
-export async function taskOccurrenceHistory(db: DbClient, date?: string, timezone?: string) {
+export async function taskOccurrenceHistory(
+  db: DbClient,
+  date?: string,
+  timezone?: string,
+  clanId = 1
+) {
   const day = (date || todayStr(timezone)).trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw badRequest("date must be YYYY-MM-DD");
 
   const rows = await db
     .select({ occ: taskOccurrences, task: tasks })
     .from(taskOccurrences)
-    .innerJoin(tasks, eq(taskOccurrences.taskId, tasks.id))
-    .where(eq(taskOccurrences.occurrenceDate, day))
+    .innerJoin(tasks, and(eq(taskOccurrences.taskId, tasks.id), eq(tasks.clanId, clanId)))
+    .where(and(eq(taskOccurrences.clanId, clanId), eq(taskOccurrences.occurrenceDate, day)))
     .orderBy(tasks.name, tasks.id)
     .all();
 
@@ -493,8 +559,8 @@ export async function taskOccurrenceHistory(db: DbClient, date?: string, timezon
   const assigneeRows = await db
     .select({ taskId: taskAssignees.taskId, id: users.id, name: users.name })
     .from(taskAssignees)
-    .innerJoin(users, eq(taskAssignees.userId, users.id))
-    .where(inArray(taskAssignees.taskId, ids))
+    .innerJoin(users, and(eq(taskAssignees.userId, users.id), eq(users.clanId, clanId)))
+    .where(and(eq(taskAssignees.clanId, clanId), inArray(taskAssignees.taskId, ids)))
     .orderBy(users.id)
     .all();
   const byTask = new Map<number, { id: number; name: string }[]>();
@@ -534,28 +600,42 @@ export async function taskOccurrenceHistory(db: DbClient, date?: string, timezon
 // Categories
 // ---------------------------------------------------------------------------
 
-export async function listCategories(db: DbClient): Promise<CategoryWire[]> {
-  const rows = await db.select().from(taskCategories).orderBy(taskCategories.id).all();
+export async function listCategories(db: DbClient, clanId = 1): Promise<CategoryWire[]> {
+  const rows = await db
+    .select()
+    .from(taskCategories)
+    .where(eq(taskCategories.clanId, clanId))
+    .orderBy(taskCategories.id)
+    .all();
   return rows.map(mapCategoryRow);
 }
 
 export async function createCategory(
   db: DbClient,
-  input: { name: string; color?: string | null; is_default?: boolean }
+  input: { name: string; color?: string | null; is_default?: boolean },
+  clanId = 1
 ): Promise<CategoryWire> {
   const { name, color } = input;
   if (!name || !name.trim()) throw badRequest("name is required");
-  const existing = await db.select({ id: taskCategories.id }).from(taskCategories).where(eq(taskCategories.name, name.trim())).get();
+  const existing = await db
+    .select({ id: taskCategories.id })
+    .from(taskCategories)
+    .where(and(eq(taskCategories.clanId, clanId), eq(taskCategories.name, name.trim())))
+    .get();
   if (existing) throw badRequest("A category with that name already exists");
 
   const isDefault = !!input.is_default;
   const [row] = await db
     .insert(taskCategories)
-    .values({ name: name.trim(), color: color || null, isDefault })
+    .values({ clanId, name: name.trim(), color: color || null, isDefault })
     .returning()
     .all();
   if (isDefault) {
-    await db.update(taskCategories).set({ isDefault: false }).where(ne(taskCategories.id, row.id)).run();
+    await db
+      .update(taskCategories)
+      .set({ isDefault: false })
+      .where(and(eq(taskCategories.clanId, clanId), ne(taskCategories.id, row.id)))
+      .run();
   }
   return mapCategoryRow(row);
 }
@@ -563,12 +643,18 @@ export async function createCategory(
 export async function updateCategory(
   db: DbClient,
   id: number,
-  input: { name?: string; color?: string | null; is_default?: boolean }
+  input: { name?: string; color?: string | null; is_default?: boolean },
+  clanId = 1
 ): Promise<CategoryWire> {
-  const existing = await db.select().from(taskCategories).where(eq(taskCategories.id, id)).get();
+  const existing = await db
+    .select()
+    .from(taskCategories)
+    .where(and(eq(taskCategories.clanId, clanId), eq(taskCategories.id, id)))
+    .get();
   if (!existing) throw notFound("Not found");
 
   const { name, color, is_default } = input;
+  const where = and(eq(taskCategories.clanId, clanId), eq(taskCategories.id, id));
   await db
     .update(taskCategories)
     .set({
@@ -576,17 +662,24 @@ export async function updateCategory(
       color: color !== undefined ? color : existing.color,
       isDefault: is_default !== undefined ? !!is_default : existing.isDefault,
     })
-    .where(eq(taskCategories.id, id))
+    .where(where)
     .run();
   if (is_default) {
-    await db.update(taskCategories).set({ isDefault: false }).where(ne(taskCategories.id, id)).run();
+    await db
+      .update(taskCategories)
+      .set({ isDefault: false })
+      .where(and(eq(taskCategories.clanId, clanId), ne(taskCategories.id, id)))
+      .run();
   }
-  const updated = await db.select().from(taskCategories).where(eq(taskCategories.id, id)).get();
+  const updated = await db.select().from(taskCategories).where(where).get();
   return mapCategoryRow(updated!);
 }
 
-export async function deleteCategory(db: DbClient, id: number): Promise<void> {
-  await db.delete(taskCategories).where(eq(taskCategories.id, id)).run();
+export async function deleteCategory(db: DbClient, id: number, clanId = 1): Promise<void> {
+  await db
+    .delete(taskCategories)
+    .where(and(eq(taskCategories.clanId, clanId), eq(taskCategories.id, id)))
+    .run();
 }
 
 // ---------------------------------------------------------------------------
@@ -615,34 +708,34 @@ export interface TaskInput {
 // Quick-add: name only, everything else optional/filled in later. New quick-add
 // tasks are assigned the default task category. Creating an unassigned task
 // requires the `create_unassigned` capability; assigning it needs assign caps.
-export async function quickAddTask(db: DbClient, user: LoggedInUser, body: TaskInput) {
+export async function quickAddTask(db: DbClient, user: LoggedInUser, body: TaskInput, clanId = 1) {
   if (!body.name || !body.name.trim()) throw badRequest("name is required");
   const ids = normalizeUserIds(body.assigned_ids);
   if (ids.length === 0 && !(await hasCap(db, user, "tasks", "create_unassigned"))) {
     throw forbidden("Your role doesn't allow creating unassigned tasks.");
   }
   if (ids.length) {
-    await assertCanAssign(db, user, ids);
+    await assertCanAssign(db, user, ids, clanId);
   }
 
   const trimmed = body.name.trim();
   const icon = autoAssignIcon(trimmed);
   const [row] = await db
     .insert(tasks)
-    .values({ name: trimmed, icon, categoryId: await defaultCategoryId(db) })
+    .values({ clanId, name: trimmed, icon, categoryId: await defaultCategoryId(db, clanId) })
     .returning()
     .all();
-  if (ids.length) await setAssignees(db, row.id, body.assigned_ids);
-  const [out] = await attachAssignees(db, [mapTaskRow(row)]);
+  if (ids.length) await setAssignees(db, row.id, body.assigned_ids, clanId);
+  const [out] = await attachAssignees(db, [mapTaskRow(row)], clanId);
   return out;
 }
 
 // Full create, for the detailed task form.
-export async function createTask(db: DbClient, user: LoggedInUser, body: TaskInput) {
+export async function createTask(db: DbClient, user: LoggedInUser, body: TaskInput, clanId = 1) {
   if (!body.name || !body.name.trim()) throw badRequest("name is required");
 
   const targetIds = normalizeUserIds(body.assigned_ids !== undefined ? body.assigned_ids : body.assigned_to);
-  await assertCanAssign(db, user, targetIds);
+  await assertCanAssign(db, user, targetIds, clanId);
 
   const trimmedName = body.name.trim();
   const iconName = body.icon || autoAssignIcon(trimmedName);
@@ -650,6 +743,7 @@ export async function createTask(db: DbClient, user: LoggedInUser, body: TaskInp
   const [row] = await db
     .insert(tasks)
     .values({
+      clanId,
       name: trimmedName,
       description: body.description || null,
       categoryId:
@@ -657,7 +751,7 @@ export async function createTask(db: DbClient, user: LoggedInUser, body: TaskInp
           ? body.category_id
             ? Number(body.category_id)
             : null
-          : await defaultCategoryId(db),
+          : await defaultCategoryId(db, clanId),
       dueAt: body.due_at || null,
       dueTime: body.due_time || null,
       requiresAdultReview: !!body.requires_adult_review,
@@ -674,34 +768,46 @@ export async function createTask(db: DbClient, user: LoggedInUser, body: TaskInp
     .all();
 
   // Back-compat: a bare assigned_to (single id/null) behaves like assigned_ids
-  if (body.assigned_ids !== undefined) await setAssignees(db, row.id, body.assigned_ids);
-  else if (body.assigned_to !== undefined) await setAssignees(db, row.id, body.assigned_to);
+  if (body.assigned_ids !== undefined) await setAssignees(db, row.id, body.assigned_ids, clanId);
+  else if (body.assigned_to !== undefined) await setAssignees(db, row.id, body.assigned_to, clanId);
 
   // A repeat pattern with no explicit due date resolves to its first scheduled
   // occurrence (e.g. a weekly-Thursday task created today is due this Thursday).
-  await materializeTaskOccurrences(db, { task_id: row.id });
-  let savedRow = (await db.select().from(tasks).where(eq(tasks.id, row.id)).get())!;
+  await materializeTaskOccurrences(db, { task_id: row.id, clanId });
+  const taskWhere = and(eq(tasks.id, row.id), eq(tasks.clanId, clanId));
+  let savedRow = (await db.select().from(tasks).where(taskWhere).get())!;
   if (savedRow.recurrenceType && !savedRow.dueAt) {
     const first = await db
       .select({ d: sql<string | null>`MIN(occurrence_date)` })
       .from(taskOccurrences)
-      .where(eq(taskOccurrences.taskId, row.id))
+      .where(and(eq(taskOccurrences.clanId, clanId), eq(taskOccurrences.taskId, row.id)))
       .get();
     if (first?.d) {
-      await db.update(tasks).set({ dueAt: first.d }).where(eq(tasks.id, row.id)).run();
+      await db.update(tasks).set({ dueAt: first.d }).where(taskWhere).run();
       savedRow = { ...savedRow, dueAt: first.d };
     }
   }
 
-  const [out] = await attachAssignees(db, [mapTaskRow(savedRow)]);
+  const [out] = await attachAssignees(db, [mapTaskRow(savedRow)], clanId);
   return out;
 }
 
-async function assertCanComplete(db: DbClient, user: LoggedInUser, task: DrizzleTask): Promise<void> {
+async function assertCanComplete(
+  db: DbClient,
+  user: LoggedInUser,
+  task: DrizzleTask,
+  clanId: number
+): Promise<void> {
   const mine = await db
     .select({ userId: taskAssignees.userId })
     .from(taskAssignees)
-    .where(and(eq(taskAssignees.taskId, task.id), eq(taskAssignees.userId, user.id)))
+    .where(
+      and(
+        eq(taskAssignees.clanId, clanId),
+        eq(taskAssignees.taskId, task.id),
+        eq(taskAssignees.userId, user.id)
+      )
+    )
     .get();
   if (mine) {
     if (await hasCap(db, user, "tasks", "complete_own")) return;
@@ -711,8 +817,12 @@ async function assertCanComplete(db: DbClient, user: LoggedInUser, task: Drizzle
   throw forbidden("Your role doesn't allow completing that task.");
 }
 
-async function getTaskOr404(db: DbClient, id: number): Promise<DrizzleTask> {
-  const row = await db.select().from(tasks).where(eq(tasks.id, id)).get();
+async function getTaskOr404(db: DbClient, id: number, clanId: number): Promise<DrizzleTask> {
+  const row = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
+    .get();
   if (!row) throw notFound("Not found");
   return row;
 }
@@ -736,7 +846,8 @@ async function getTaskOr404(db: DbClient, id: number): Promise<DrizzleTask> {
 async function activeOccurrenceDate(
   db: DbClient,
   task: DrizzleTask,
-  timezone?: string
+  timezone: string | undefined,
+  clanId: number
 ): Promise<string> {
   const today = todayStr(timezone);
   if (task.recurrenceType) {
@@ -744,7 +855,11 @@ async function activeOccurrenceDate(
       .select({ occurrenceDate: taskOccurrences.occurrenceDate })
       .from(taskOccurrences)
       .where(
-        and(eq(taskOccurrences.taskId, task.id), eq(taskOccurrences.occurrenceDate, today))
+        and(
+          eq(taskOccurrences.clanId, clanId),
+          eq(taskOccurrences.taskId, task.id),
+          eq(taskOccurrences.occurrenceDate, today)
+        )
       )
       .get();
     if (todays) return today;
@@ -752,45 +867,77 @@ async function activeOccurrenceDate(
   return task.dueAt ? task.dueAt.slice(0, 10) : today;
 }
 
-export async function completeTask(db: DbClient, user: LoggedInUser, id: number, timezone?: string) {
-  const task = await getTaskOr404(db, id);
-  await assertCanComplete(db, user, task);
+export async function completeTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  timezone?: string,
+  clanId = 1
+) {
+  const task = await getTaskOr404(db, id, clanId);
+  await assertCanComplete(db, user, task, clanId);
 
   if (task.recurrenceType && task.dueAt) {
-    const occDate = await activeOccurrenceDate(db, task, timezone);
+    const occDate = await activeOccurrenceDate(db, task, timezone, clanId);
     await db
       .insert(taskOccurrences)
-      .values({ taskId: id, occurrenceDate: occDate, completedAt: null })
+      .values({ clanId, taskId: id, occurrenceDate: occDate, completedAt: null })
       .onConflictDoNothing()
       .run();
     await db
       .update(taskOccurrences)
       // A real completion overrides a previous "skip today" on the same day.
       .set({ completedAt: sql`datetime('now')`, completedBy: user.id, skippedAt: null })
-      .where(and(eq(taskOccurrences.taskId, id), eq(taskOccurrences.occurrenceDate, occDate)))
+      .where(
+        and(
+          eq(taskOccurrences.clanId, clanId),
+          eq(taskOccurrences.taskId, id),
+          eq(taskOccurrences.occurrenceDate, occDate)
+        )
+      )
       .run();
     await db
       .update(tasks)
       .set({ completedAt: sql`datetime('now')`, reviewedAt: null })
-      .where(eq(tasks.id, id))
+      .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
       .run();
   } else {
-    await db.update(tasks).set({ completedAt: sql`datetime('now')` }).where(eq(tasks.id, id)).run();
+    await db
+      .update(tasks)
+      .set({ completedAt: sql`datetime('now')` })
+      .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
+      .run();
   }
   return { ok: true } as const;
 }
 
 // Undo completion. Clears the row and the completion on the current instance
 // (the row is not deleted, so the pending/scheduled audit stays intact).
-export async function uncompleteTask(db: DbClient, user: LoggedInUser, id: number, timezone?: string) {
-  const task = await getTaskOr404(db, id);
-  await assertCanComplete(db, user, task);
-  await db.update(tasks).set({ completedAt: null, reviewedAt: null }).where(eq(tasks.id, id)).run();
-  const occDate = await activeOccurrenceDate(db, task, timezone);
+export async function uncompleteTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  timezone?: string,
+  clanId = 1
+) {
+  const task = await getTaskOr404(db, id, clanId);
+  await assertCanComplete(db, user, task, clanId);
+  await db
+    .update(tasks)
+    .set({ completedAt: null, reviewedAt: null })
+    .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
+    .run();
+  const occDate = await activeOccurrenceDate(db, task, timezone, clanId);
   await db
     .update(taskOccurrences)
     .set({ completedAt: null, completedBy: null, reviewedAt: null })
-    .where(and(eq(taskOccurrences.taskId, id), eq(taskOccurrences.occurrenceDate, occDate)))
+    .where(
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, id),
+        eq(taskOccurrences.occurrenceDate, occDate)
+      )
+    )
     .run();
   return { ok: true } as const;
 }
@@ -808,9 +955,15 @@ export async function uncompleteTask(db: DbClient, user: LoggedInUser, id: numbe
 // keeps the day off the occurrence history: nobody should be nagged tomorrow
 // about the one day they deliberately took off. Missed days stay untouched and
 // remain auditable.
-export async function skipTask(db: DbClient, user: LoggedInUser, id: number, timezone?: string) {
-  const task = await getTaskOr404(db, id);
-  await assertCanComplete(db, user, task);
+export async function skipTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  timezone?: string,
+  clanId = 1
+) {
+  const task = await getTaskOr404(db, id, clanId);
+  await assertCanComplete(db, user, task, clanId);
   const rec = recurrenceTask(task);
   if (!isDailyCadence(rec)) {
     throw badRequest(
@@ -830,14 +983,20 @@ export async function skipTask(db: DbClient, user: LoggedInUser, id: number, tim
   const todays = await db
     .select({ skippedAt: taskOccurrences.skippedAt })
     .from(taskOccurrences)
-    .where(and(eq(taskOccurrences.taskId, id), eq(taskOccurrences.occurrenceDate, today)))
+    .where(
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, id),
+        eq(taskOccurrences.occurrenceDate, today)
+      )
+    )
     .get();
   if (todays?.skippedAt) throw badRequest("Today's already been skipped.");
   const occDate = todays ? today : task.dueAt ? task.dueAt.slice(0, 10) : today;
   if (occDate !== today) throw badRequest("That task isn't scheduled for today.");
   await db
     .insert(taskOccurrences)
-    .values({ taskId: id, occurrenceDate: occDate, completedAt: null })
+    .values({ clanId, taskId: id, occurrenceDate: occDate, completedAt: null })
     .onConflictDoNothing()
     .run();
   await db
@@ -848,7 +1007,13 @@ export async function skipTask(db: DbClient, user: LoggedInUser, id: number, tim
       reviewedAt: null,
       skippedAt: sql`datetime('now')`,
     })
-    .where(and(eq(taskOccurrences.taskId, id), eq(taskOccurrences.occurrenceDate, occDate)))
+    .where(
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, id),
+        eq(taskOccurrences.occurrenceDate, occDate)
+      )
+    )
     .run();
 
   // Advance the rolling row to the next scheduled day, honouring the same end
@@ -865,33 +1030,65 @@ export async function skipTask(db: DbClient, user: LoggedInUser, id: number, tim
   await db
     .update(tasks)
     .set({ dueAt: nextDueAt, completedAt: null, reviewedAt: null })
-    .where(eq(tasks.id, id))
+    .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
     .run();
   return { ok: true, due_at: nextDueAt, skipped: occDate } as const;
 }
 
-export async function reviewTask(db: DbClient, user: LoggedInUser, id: number, timezone?: string) {
+export async function reviewTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  timezone?: string,
+  clanId = 1
+) {
   if (!(await hasCap(db, user, "tasks", "review"))) throw forbidden("Your role doesn't allow this action.");
-  const task = await getTaskOr404(db, id);
-  await db.update(tasks).set({ reviewedAt: sql`datetime('now')` }).where(eq(tasks.id, id)).run();
-  const occDate = await activeOccurrenceDate(db, task, timezone);
+  const task = await getTaskOr404(db, id, clanId);
+  await db
+    .update(tasks)
+    .set({ reviewedAt: sql`datetime('now')` })
+    .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
+    .run();
+  const occDate = await activeOccurrenceDate(db, task, timezone, clanId);
   await db
     .update(taskOccurrences)
     .set({ reviewedAt: sql`datetime('now')` })
-    .where(and(eq(taskOccurrences.taskId, id), eq(taskOccurrences.occurrenceDate, occDate)))
+    .where(
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, id),
+        eq(taskOccurrences.occurrenceDate, occDate)
+      )
+    )
     .run();
   return { ok: true } as const;
 }
 
-export async function unreviewTask(db: DbClient, user: LoggedInUser, id: number, timezone?: string) {
+export async function unreviewTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  timezone?: string,
+  clanId = 1
+) {
   if (!(await hasCap(db, user, "tasks", "review"))) throw forbidden("Your role doesn't allow this action.");
-  const task = await getTaskOr404(db, id);
-  await db.update(tasks).set({ reviewedAt: null }).where(eq(tasks.id, id)).run();
-  const occDate = await activeOccurrenceDate(db, task, timezone);
+  const task = await getTaskOr404(db, id, clanId);
+  await db
+    .update(tasks)
+    .set({ reviewedAt: null })
+    .where(and(eq(tasks.id, id), eq(tasks.clanId, clanId)))
+    .run();
+  const occDate = await activeOccurrenceDate(db, task, timezone, clanId);
   await db
     .update(taskOccurrences)
     .set({ reviewedAt: null })
-    .where(and(eq(taskOccurrences.taskId, id), eq(taskOccurrences.occurrenceDate, occDate)))
+    .where(
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, id),
+        eq(taskOccurrences.occurrenceDate, occDate)
+      )
+    )
     .run();
   return { ok: true } as const;
 }
@@ -905,8 +1102,14 @@ export interface AssignInput {
 //  - Unassigned task → volunteer (for self) or assign_others (for anyone else)
 //  - Already-assigned task → reassign
 //  - Each target still needs the usual assign_self/assign_others grant.
-export async function assignTask(db: DbClient, user: LoggedInUser, id: number, body: AssignInput) {
-  const task = await getTaskOr404(db, id);
+export async function assignTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  body: AssignInput,
+  clanId = 1
+) {
+  const task = await getTaskOr404(db, id, clanId);
   let userIds: number[];
   if (body.user_ids !== undefined) userIds = normalizeUserIds(body.user_ids);
   else userIds = normalizeUserIds(body.assigned_to !== undefined ? body.assigned_to : []);
@@ -914,7 +1117,7 @@ export async function assignTask(db: DbClient, user: LoggedInUser, id: number, b
   const current = await db
     .select({ userId: taskAssignees.userId })
     .from(taskAssignees)
-    .where(eq(taskAssignees.taskId, task.id))
+    .where(and(eq(taskAssignees.clanId, clanId), eq(taskAssignees.taskId, task.id)))
     .all();
   const wasUnassigned = current.length === 0;
 
@@ -931,21 +1134,28 @@ export async function assignTask(db: DbClient, user: LoggedInUser, id: number, b
     throw forbidden("Your role doesn't allow reassigning tasks.");
   }
 
-  await assertCanAssign(db, user, userIds);
-  await setAssignees(db, task.id, userIds);
+  await assertCanAssign(db, user, userIds, clanId);
+  await setAssignees(db, task.id, userIds, clanId);
   return { ok: true } as const;
 }
 
 // Patch task details (name, description, due_at, etc.)
-export async function updateTask(db: DbClient, user: LoggedInUser, id: number, body: TaskInput) {
+export async function updateTask(
+  db: DbClient,
+  user: LoggedInUser,
+  id: number,
+  body: TaskInput,
+  clanId = 1
+) {
   if (!(await hasCap(db, user, "tasks", "edit"))) throw forbidden("Your role doesn't allow this action.");
-  const task = await getTaskOr404(db, id);
+  const task = await getTaskOr404(db, id, clanId);
 
   if (body.assigned_ids !== undefined || body.assigned_to !== undefined) {
     const targetIds = normalizeUserIds(body.assigned_ids !== undefined ? body.assigned_ids : body.assigned_to);
-    await assertCanAssign(db, user, targetIds);
+    await assertCanAssign(db, user, targetIds, clanId);
   }
 
+  const where = and(eq(tasks.id, id), eq(tasks.clanId, clanId));
   await db
     .update(tasks)
     .set({
@@ -983,46 +1193,52 @@ export async function updateTask(db: DbClient, user: LoggedInUser, id: number, b
           : task.recurrenceCount,
       icon: body.icon !== undefined ? body.icon : task.icon,
     })
-    .where(eq(tasks.id, id))
+    .where(where)
     .run();
 
-  if (body.assigned_ids !== undefined) await setAssignees(db, task.id, body.assigned_ids);
-  else if (body.assigned_to !== undefined) await setAssignees(db, task.id, body.assigned_to);
+  if (body.assigned_ids !== undefined) await setAssignees(db, task.id, body.assigned_ids, clanId);
+  else if (body.assigned_to !== undefined) await setAssignees(db, task.id, body.assigned_to, clanId);
 
   // Re-materialize the schedule for this task and auto-resolve an empty due
   // date for recurring tasks, mirroring createTask's behaviour.
-  await materializeTaskOccurrences(db, { task_id: id });
-  const latest = await db.select().from(tasks).where(eq(tasks.id, id)).get();
+  await materializeTaskOccurrences(db, { task_id: id, clanId });
+  const latest = await db.select().from(tasks).where(where).get();
   if (latest?.recurrenceType && !latest.dueAt) {
     const first = await db
       .select({ d: sql<string | null>`MIN(occurrence_date)` })
       .from(taskOccurrences)
-      .where(eq(taskOccurrences.taskId, id))
+      .where(and(eq(taskOccurrences.clanId, clanId), eq(taskOccurrences.taskId, id)))
       .get();
-    if (first?.d) await db.update(tasks).set({ dueAt: first.d }).where(eq(tasks.id, id)).run();
+    if (first?.d) await db.update(tasks).set({ dueAt: first.d }).where(where).run();
   }
 
   return { ok: true } as const;
 }
 
-export async function deleteTask(db: DbClient, user: LoggedInUser, id: number) {
+export async function deleteTask(db: DbClient, user: LoggedInUser, id: number, clanId = 1) {
   if (!(await hasCap(db, user, "tasks", "delete"))) throw forbidden("Your role doesn't allow this action.");
-  await db.delete(taskAssignees).where(eq(taskAssignees.taskId, id)).run();
-  await db.delete(tasks).where(eq(tasks.id, id)).run();
+  await getTaskOr404(db, id, clanId);
+  await db
+    .delete(taskAssignees)
+    .where(and(eq(taskAssignees.clanId, clanId), eq(taskAssignees.taskId, id)))
+    .run();
+  await db.delete(taskOccurrences).where(and(eq(taskOccurrences.clanId, clanId), eq(taskOccurrences.taskId, id))).run();
+  await db.delete(tasks).where(and(eq(tasks.id, id), eq(tasks.clanId, clanId))).run();
   return { ok: true } as const;
 }
 
 // Dashboard helper: tasks "due today or overdue" plus unassigned tasks needing
 // an owner. `date` is a YYYY-MM-DD local date; when omitted it derives today in
 // the viewer's timezone (from the X-Timezone header, threaded through the route).
-export async function tasksToday(db: DbClient, date?: string, timezone?: string) {
+export async function tasksToday(db: DbClient, date?: string, timezone?: string, clanId = 1) {
   const today = date || todayStr(timezone);
-  await materializeTaskOccurrences(db, { timezone });
+  await materializeTaskOccurrences(db, { timezone, clanId });
   const dueToday = await db
     .select()
     .from(tasks)
     .where(
       and(
+        eq(tasks.clanId, clanId),
         isNull(tasks.completedAt),
         or(isNull(tasks.dueAt), eq(sql`substr(due_at, 1, 10)`, today))
       )
@@ -1035,9 +1251,13 @@ export async function tasksToday(db: DbClient, date?: string, timezone?: string)
     .from(tasks)
     .where(
       and(
+        eq(tasks.clanId, clanId),
         isNull(tasks.completedAt),
         notExists(
-          db.select({ one: sql`1` }).from(taskAssignees).where(eq(taskAssignees.taskId, tasks.id))
+          db
+            .select({ one: sql`1` })
+            .from(taskAssignees)
+            .where(and(eq(taskAssignees.clanId, clanId), eq(taskAssignees.taskId, tasks.id)))
         )
       )
     )
@@ -1046,15 +1266,17 @@ export async function tasksToday(db: DbClient, date?: string, timezone?: string)
 
   const dueTodayMapped = await annotateTodayOccurrences(
     db,
-    await attachAssignees(db, dueToday.map(mapTaskRow)),
+    await attachAssignees(db, dueToday.map(mapTaskRow), clanId),
     today,
-    timezone
+    timezone,
+    clanId
   );
   const unassignedMapped = await annotateTodayOccurrences(
     db,
-    await attachAssignees(db, unassigned.map(mapTaskRow)),
+    await attachAssignees(db, unassigned.map(mapTaskRow), clanId),
     today,
-    timezone
+    timezone,
+    clanId
   );
 
   return {

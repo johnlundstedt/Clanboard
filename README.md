@@ -13,17 +13,106 @@ to run the core app (Google Calendar + weather are optional integrations).
 
 ## First run
 
-On first launch with an empty database, the server creates an initial admin
-account:
+On first launch with an empty database, the server creates the initial legacy
+clan and admin from `CLAN_SLUG`, `CLAN_NAME`, `ADMIN_NAME`, and `ADMIN_PASSWORD`
+(default `admin1234` — change this!). This is the bootstrap path for upgraded
+installations; subsequently created clans come from public signup and are not
+tied to those variables.
 
-- `ADMIN_NAME` env var (default `Admin`)
-- `ADMIN_PASSWORD` env var (default `admin1234` — change this!)
+Signed-out visitors land on `/`. New clans start at `/signup` and are gated by
+email verification; invitations use `/invite?token=…` or `/c/:slug/invite?token=…`.
+Each clan has its own URL, members, settings, quotas, billing identity, modules,
+and wall displays.
 
-Sign in, then add household members, set your home location for weather on the
-Dashboard, and connect Google Calendars from the Calendar module.
+Set the clan's Site URL in Admin so invite, verification, and Stripe return links
+use the correct public host.
 
-Other optional env vars: `SESSION_SECRET`, `PORT` (default 3001), `DATA_DIR`
-(default `./data`).
+### Configuration
+
+The container reads configuration from environment variables (`docker run -e`,
+your compose file, or your secret store). There is no `.env` file loader in the
+image; keep secrets out of the image and out of version control.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SESSION_SECRET` | development-only fallback | Signs session cookies; set this in production |
+| `PORT` | `3001` | HTTP port |
+| `DATA_DIR` | `./data` | SQLite database and uploads directory |
+| `ADMIN_NAME` / `ADMIN_PASSWORD` | `Admin` / `admin1234` | Bootstrap admin for the initial legacy clan; change the password |
+| `CLAN_SLUG` | `default` | Slug for the clan created by the legacy upgrade, not for later clans |
+| `CLAN_NAME` | `My Clan` | Display name for that legacy clan |
+| `OPERATOR_USERNAME` | built-in default | Instance operator username |
+| `OPERATOR_SECRET` / `OPERATOR_PASSWORD` / `INSTANCE_OPERATOR_SECRET` | unset | Operator secret; operator bootstrap is skipped unless username and secret exist |
+| `RESEND_API_KEY` | unset | Sends email verification and password-reset messages |
+| `TRIAL_DAYS` | `30` | Length of a verified new clan's trial |
+| `INVITE_TTL_HOURS` | configured default | Invitation validity window |
+| `DELETION_GRACE_DAYS` | `30` | Grace period before operators export/anonymize/delete a clan without override |
+| `QUOTA_MEMBERS` | `10` | Default member limit for new clans |
+| `QUOTA_CALENDARS` | `5` | Default calendar connection limit for new clans |
+| `QUOTA_UPLOAD_BYTES` | `104857600` | Default upload budget per clan, in bytes |
+| `SIGNUP_RATE_LIMIT` / `VERIFICATION_RATE_LIMIT` / `RATE_LIMIT_WINDOW_SECONDS` | configured defaults | Signup and verification abuse controls |
+| `CAPTCHA_*` | unset | Optional signup CAPTCHA settings |
+| `STRIPE_SECRET_KEY` | unset | Stripe API key; billing is unavailable until set |
+| `STRIPE_WEBHOOK_SECRET` | unset | Verifies Stripe webhook signatures |
+| `STRIPE_PRICE_MONTHLY` | unset | Stripe Price ID for the monthly plan |
+| `STRIPE_PRICE_YEARLY` | unset | Stripe Price ID for the yearly plan |
+
+Numeric values must be positive integers, except `DELETION_GRACE_DAYS`, which
+may be zero. Provider secret keys and webhook
+secrets are server-only and are never returned to the browser.
+
+## URLs and sessions
+
+| Path | Purpose |
+| --- | --- |
+| `/` | Marketing page when signed out, app shell when signed in |
+| `/signup` | Create a new clan |
+| `/invite?token=…` | Accept an invitation without a clan slug |
+| `/operator` | Instance operator console |
+| `/c/:slug/` | Clan app shell |
+| `/c/:slug/login`, `/c/:slug/signup` | Clan-local authentication |
+| `/c/:slug/invite?token=…` | Clan-local invitation entry |
+| `/c/:slug/admin[/section]` | Clan admin, including deep links such as `/c/:slug/admin/wall` |
+| `/c/:slug/billing`, `/c/:slug/billing/success` | Billing and checkout return |
+| `/c/:slug/kiosk` | Wall display |
+| `/c/:slug/kiosk/pair?token=…` | Pair a new wall display from a QR code |
+
+A signed-in browser session belongs to exactly one clan. Opening another clan's
+URL redirects to the session clan rather than switching tenant context; log out
+and log back in to use a different clan. Kiosk sessions are bound further to one
+wall display and show an unpaired screen if that device is revoked.
+
+## Signup, trial, and billing
+
+New clans are created at `/signup`, email verification is required before most
+writes take effect, and one trial is allowed per billing email. Member,
+calendar, and upload quotas come from the environment defaults or the clan's
+billing override.
+
+Set the Stripe secret key, webhook secret, monthly Price ID, and yearly Price ID
+to enable billing. Configure the webhook endpoint at
+`/api/auth/billing/webhook`; checkout returns to `/c/:slug/billing/success`, and
+the billing portal is opened from that clan's Billing screen. Payment failures
+and expired trials restrict member-facing changes. Ownership transfers are
+performed in Admin > Billing and require another active admin.
+
+## Operator console
+
+Set `OPERATOR_USERNAME` and one of `OPERATOR_SECRET`, `OPERATOR_PASSWORD`, or
+`INSTANCE_OPERATOR_SECRET`, then sign in at `/operator`. Operators can list and
+manage clans, plans, quotas, billing identities, signup state, and instance
+audit entries. Operator impersonation is short-lived and read-only by default;
+it is visibly marked in the UI and audited.
+
+## Wall displays
+
+Use Admin > Wall displays to add a device. The UI generates the QR code locally
+from a 15-minute pairing URL and also shows a manual fallback code. Pairing at
+`/c/:slug/kiosk/pair?token=…` creates a hidden per-device user and binds the
+session to that device. Regenerating replaces the credential, revoking
+immediately invalidates sessions and shows the unpaired screen, and the admin
+list shows status and last-seen time. There is no shared wall-display password
+and no backend QR service.
 
 ## Local development
 
@@ -42,6 +131,7 @@ Visit http://localhost:5173
 ```bash
 docker build -t clanboard .
 docker run -p 3001:3001 -e SESSION_SECRET=change-me -e ADMIN_PASSWORD=change-me \
+  -e OPERATOR_USERNAME=operator -e OPERATOR_SECRET=change-me-too \
   -v $(pwd)/data:/app/data clanboard
 ```
 
@@ -64,15 +154,89 @@ npm run db:gen-schema                # embed drizzle SQL for the Worker (no fs o
 ( cd ../client && npm install && npm run build )   # produces client/dist
 npx wrangler secret put SESSION_SECRET
 npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put OPERATOR_USERNAME
+npx wrangler secret put OPERATOR_SECRET
+npx wrangler secret put RESEND_API_KEY
+# Optional tenant/billing configuration (defaults apply when unset):
+npx wrangler secret put CLAN_SLUG
+npx wrangler secret put CLAN_NAME
+npx wrangler secret put TRIAL_DAYS
+npx wrangler secret put DELETION_GRACE_DAYS
+npx wrangler secret put QUOTA_MEMBERS
+npx wrangler secret put QUOTA_CALENDARS
+npx wrangler secret put QUOTA_UPLOAD_BYTES
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+npx wrangler secret put STRIPE_PRICE_MONTHLY
+npx wrangler secret put STRIPE_PRICE_YEARLY
 npx wrangler deploy                  # worker + assets + clanboard.app/www custom domains + cron
 ```
 
 On first boot against an empty D1, the worker creates the initial admin from
 the `ADMIN_PASSWORD` secret.
 
+## Before a tenant-schema upgrade
+
+The tenant migration is a maintenance-window operation. It is not safe to run
+old and new versions against the same database, so take a checkpointed backup
+and rehearse the upgrade on a copy before deploying.
+
+### SQLite (container)
+
+1. Stop the container (or the dev server) so no writes are in flight.
+2. Copy the database and its WAL files together:
+
+   ```bash
+   mkdir -p /tmp/clanboard-rehearsal
+   cp /path/to/data/clanboard.db* /tmp/clanboard-rehearsal/
+   ```
+
+3. Apply migrations to the copy and confirm it exits successfully:
+
+   ```bash
+   DATA_DIR=/tmp/clanboard-rehearsal npm --prefix server run db:migrate:sqlite
+   ```
+
+4. Back up uploads separately (`data/uploads` under `DATA_DIR`); the database
+   copy does not include member photos.
+
+5. Start the upgraded server against that copy with `DATA_DIR` pointing at it
+   and check that each clan's members, tasks, lists, meals, settings, roles,
+   module flags, audit history, and wall displays are still present and scoped
+   to the right `/c/:slug/` URL. To roll back, stop the server and restore the
+   copied files.
+
+### D1 (Worker)
+
+1. Export the live database to a checkpointed SQL file:
+
+   ```bash
+   cd server
+   npx wrangler d1 export clanboard --remote --output /tmp/clanboard-pre-tenant.sql
+   ```
+
+2. Restore that export into a separate local persistence directory and boot a
+   staging Worker against it:
+
+   ```bash
+   npx wrangler d1 execute clanboard --local --persist-to /tmp/clanboard-rehearsal \
+     --file /tmp/clanboard-pre-tenant.sql
+   npx wrangler dev --local --persist-to /tmp/clanboard-rehearsal
+   ```
+
+3. Back up the R2 bucket separately; the D1 export does not include member
+   photos.
+
+4. Exercise the same per-clan checks against staging, including a second clan,
+   upload access, realtime updates, and kiosk pairing. To roll back, redeploy
+   the previous Worker against the pre-upgrade D1 database; do not leave a mixed
+   version running against the upgraded schema.
+
 ## Status
 
-Auth, module registry, and all six modules (Tasks, Lists, Meal Plan, Calendar,
-Dashboard, Admin) are implemented. Realtime updates via WebSocket on the same
-process (short-polling fallback).
-See `docs/spec.md` for full requirements.
+Auth, module registry, all six modules (Tasks, Lists, Meal Plan, Calendar,
+Dashboard, Admin), multi-tenant clans, verification-gated signup, Stripe
+billing, the operator console with audited impersonation, tenant-scoped
+realtime/uploads, and per-device wall-display pairing/revocation are
+implemented. Realtime uses WebSocket on the same process with a short-polling
+fallback. See `docs/spec.md` for requirements.

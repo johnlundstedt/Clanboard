@@ -138,6 +138,21 @@ export const iconComponents = {
   bird: Icons.Bird,
   rat: Icons.Rat,
   "mirror-round": Icons.MirrorRound,
+  // Holiday / celebration icons (mirrors server/src/core/holiday-icons.ts)
+  "party-popper": Icons.PartyPopper,
+  cake: Icons.Cake,
+  "tree-pine": Icons.TreePine,
+  egg: Icons.Egg,
+  ghost: Icons.Ghost,
+  bell: Icons.Bell,
+  flag: Icons.Flag,
+  church: Icons.Church,
+  candy: Icons.Candy,
+  "moon-star": Icons.MoonStar,
+  snowflake: Icons.Snowflake,
+  clover: Icons.Clover,
+  flame: Icons.Flame,
+  "calendar-heart": Icons.CalendarHeart,
 };
 
 // Searchable catalog for the picker: label keywords -> icon name
@@ -196,6 +211,20 @@ export const iconCatalog = [
   ["bird", "bird, parrot, chicken, pet"],
   ["rat", "rat, mouse, guinea pig, hamster, gerbil, pet"],
   ["mirror-round", "mirror, hand mirror, looking glass, vanity"],
+  ["party-popper", "party, celebration, holiday, festival, carnival, mardi gras, new year"],
+  ["cake", "birthday, cake, anniversary, bday"],
+  ["tree-pine", "christmas, xmas, tree, evergreen, yule"],
+  ["egg", "easter, egg, spring"],
+  ["ghost", "halloween, ghost, spooky"],
+  ["bell", "bell, christmas, church"],
+  ["flag", "flag, independence, fourth of july, memorial, veterans, national"],
+  ["church", "church, religious, chapel"],
+  ["candy", "candy, sweets, halloween, treat"],
+  ["moon-star", "new year, eid, ramadan, night, celebration"],
+  ["snowflake", "winter, snow, christmas"],
+  ["clover", "st patrick, clover, luck, spring"],
+  ["flame", "hanukkah, candle, flame, festival of lights"],
+  ["calendar-heart", "holiday, celebration, date, anniversary"],
 ];
 
 export function resolveIcon(name) {

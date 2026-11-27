@@ -1,9 +1,10 @@
 import { useEffect } from "react";
 
-// Change-driven realtime layer. The server keeps a global change log behind
+// Change-driven realtime layer. The server keeps a per-clan change log behind
 // /api/changes (same code on the Node container and the Cloudflare Worker) —
-// every state mutation records which table it touched. This module short-polls
-// that endpoint with a revision cursor and dispatches per-table events, so
+// every state mutation records which table and clan it touched. This module
+// short-polls that endpoint with a session-scoped revision cursor and dispatches
+// per-table events, so
 // subscribers refresh ONLY when something they care about actually changed,
 // never on a timer. There is exactly one poller regardless of how many
 // components subscribe (a page subscribing to N tables previously started N
@@ -14,6 +15,7 @@ const listeners = new Map(); // table -> Set<cb>
 const POLL_MS = 10000;
 let pollTimer = null;
 let cursor = null; // { rev, epoch } from the server's change log
+let cursorSession = null; // stable identity for the signed-in session
 
 function dispatch(table) {
   const cbs = listeners.get(table);
@@ -29,6 +31,14 @@ function notifyAll() {
       if (!seen.has(cb)) { seen.add(cb); cb(); }
     }
   }
+}
+
+// Revisions are per clan, but a browser can re-login into a different clan.
+// Drop the cursor when that happens so the next poll anchors on the new clan.
+export function resetRealtimeCursor(sessionKey = null) {
+  if (cursorSession === sessionKey) return;
+  cursor = null;
+  cursorSession = sessionKey;
 }
 
 async function pollOnce() {
@@ -56,6 +66,11 @@ function startPolling() {
 function stopPolling() {
   clearInterval(pollTimer);
   pollTimer = null;
+}
+
+export function haltRealtime() {
+  stopPolling();
+  listeners.clear();
 }
 
 // Start the shared poller while anyone is subscribed, stop it when the last

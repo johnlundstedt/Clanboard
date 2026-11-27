@@ -17,6 +17,7 @@
     "src/**/*.ts",
     "test/**/*.ts",
     "drizzle.config.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "../client/src/router.d.ts"
   ]
 }

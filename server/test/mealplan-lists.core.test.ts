@@ -256,13 +256,13 @@ for (const backend of backends) {
 
       await db.db
         .insert(s.settings)
-        .values({ key: "lists_autodelete_enabled", value: "1" })
-        .onConflictDoUpdate({ target: s.settings.key, set: { value: "1" } })
+        .values({ clanId: 1, key: "lists_autodelete_enabled", value: "1" })
+        .onConflictDoUpdate({ target: [s.settings.clanId, s.settings.key], set: { value: "1" } })
         .run();
       await db.db
         .insert(s.settings)
-        .values({ key: "lists_autodelete_minutes", value: "60" })
-        .onConflictDoUpdate({ target: s.settings.key, set: { value: "60" } })
+        .values({ clanId: 1, key: "lists_autodelete_minutes", value: "60" })
+        .onConflictDoUpdate({ target: [s.settings.clanId, s.settings.key], set: { value: "60" } })
         .run();
 
       expect(await listsCore.autoDeleteCheckedItems(db.db)).toBe(1);

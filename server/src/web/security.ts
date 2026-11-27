@@ -20,3 +20,9 @@ export function security(): Security {
 export function requireAdmin(...args: Parameters<Security["requireAdmin"]>): ReturnType<Security["requireAdmin"]> {
   return security().requireAdmin(...args);
 }
+
+export function requireOperator(
+  ...args: Parameters<Security["requireOperator"]>
+): ReturnType<Security["requireOperator"]> {
+  return security().requireOperator(...args);
+}

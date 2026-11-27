@@ -12,6 +12,7 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { applyMigrationStatements, type MigratableDatabase } from "../core/migrations.js";
+import { ensureTenantSchema } from "../core/tenant-migration.js";
 
 const DATA_DIR = process.env.DATA_DIR || join(process.cwd(), "data");
 mkdirSync(DATA_DIR, { recursive: true });
@@ -24,6 +25,7 @@ async function main(): Promise<never> {
     const applied = await applyMigrationStatements(db, "drizzle", {
       idempotent: true, // container db.js pre-provisions core tables at boot
     });
+    await ensureTenantSchema(db);
     console.log(
       `[db:migrate:sqlite] applied ${applied}${applied ? "" : " (nothing pending)"} -> ${dbPath}`
     );

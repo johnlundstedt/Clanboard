@@ -120,6 +120,7 @@ for (const backend of backends) {
         expect(settings.family_name).toBeNull();
         expect(settings.weather_units).toBe("metric");
         expect(settings.tasks_enable_categories).toBe(true);
+        expect(settings.holiday_lookahead_days).toBe(45);
       });
 
       it("round-trips household settings and flag toggles", async () => {
@@ -146,6 +147,20 @@ for (const backend of backends) {
         await admin.updateAdminSettings(db.db, { weather_units: "kelvin" });
         settings = await admin.getAdminSettings(db.db);
         expect(settings.weather_units).toBe("metric");
+      });
+
+      it("round-trips the holiday look-ahead and clamps bad values", async () => {
+        await admin.updateAdminSettings(db.db, { holiday_lookahead_days: 90 });
+        let settings = await admin.getAdminSettings(db.db);
+        expect(settings.holiday_lookahead_days).toBe(90);
+
+        await admin.updateAdminSettings(db.db, { holiday_lookahead_days: 5000 });
+        settings = await admin.getAdminSettings(db.db);
+        expect(settings.holiday_lookahead_days).toBe(3650);
+
+        await admin.updateAdminSettings(db.db, { holiday_lookahead_days: 0 });
+        settings = await admin.getAdminSettings(db.db);
+        expect(settings.holiday_lookahead_days).toBe(1);
       });
     });
 
@@ -283,14 +298,23 @@ for (const backend of backends) {
         const untouched = await admin.updateMember(db.db, member.id, { name: "Renamed" });
         expect(untouched?.theme).toBe("dark");
 
-        // A wall display carries a theme too — that's the whole point of it.
-        const kiosk = (await admin.createMember(db.db, {
+        // Wall/system accounts are created by the device flow, never here.
+        const person = (await admin.createMember(db.db, {
           name: "kiosk",
           is_kiosk: true,
+          system_account: true,
           theme: "dark",
         }))!;
-        expect(kiosk.is_kiosk).toBe(true);
-        expect(kiosk.theme).toBe("dark");
+        expect(person.is_kiosk).toBe(false);
+        expect(person.system_account).toBe(false);
+        expect(person.theme).toBe("dark");
+
+        const unchanged = (await admin.updateMember(db.db, person.id, {
+          is_kiosk: true,
+          system_account: true,
+        }))!;
+        expect(unchanged.is_kiosk).toBe(false);
+        expect(unchanged.system_account).toBe(false);
       });
 
       it("listMembers returns public users in id order", async () => {

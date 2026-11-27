@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Sunrise, Sandwich, CookingPot, Apple, CalendarDays } from "lucide-react";
 import Avatar from "../../components/Avatar.jsx";
 import { TaskIcon } from "../../components/IconPicker.jsx";
+import { HolidayIcon } from "../../components/HolidayIcons.jsx";
 import { getDashboard, quickAddTask, completeTask, uncompleteTask } from "../../api.js";
 import { usePolling } from "../../realtime.js";
 
@@ -345,6 +346,28 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
               <strong>{b.name}</strong>
               <span className="muted small">
                 {b.days_until === 0 ? "today!" : `in ${b.days_until} day${b.days_until === 1 ? "" : "s"}`} · turning {b.turning_age}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Holidays */}
+      {(data.upcomingHolidays || []).length > 0 && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Holidays</h2>
+          {data.upcomingHolidays.map((h) => (
+            <div key={h.id} className="row" style={{ padding: "0.3rem 0" }}>
+              <HolidayIcon name={h.name} icon={h.icon} />
+              <strong className="grow">{h.name}</strong>
+              <span className="muted small">
+                {h.days_until === 0
+                  ? "today!"
+                  : h.days_until === 1
+                    ? "tomorrow"
+                    : `in ${h.days_until} days`}
+                {" · "}
+                {new Date(`${h.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
               </span>
             </div>
           ))}

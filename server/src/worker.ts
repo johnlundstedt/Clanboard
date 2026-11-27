@@ -21,6 +21,7 @@
 // speak the same wrangler config: d1=CLANBOARD, r2=UPLOADS.
 
 import { Hono } from "hono";
+import { eq } from "drizzle-orm";
 import { drizzle as drizzleFromD1 } from "drizzle-orm/d1";
 import type { D1Database, R2Bucket, ScheduledController, Fetcher } from "@cloudflare/workers-types";
 import {
@@ -31,14 +32,18 @@ import {
 import { D1_SCHEMA } from "./db/d1-schema.js";
 import { initStorage, storage } from "./web/storage.js";
 import { createR2Storage } from "./core/storage-r2.js";
-import { createSecurity, toAuthRow } from "./web/helpers.js";
-import { hasValidSession } from "./web/landing.js";
+import { isPhotoKeyForClan } from "./core/storage.js";
+import { createSecurity, getScope, toAuthRow } from "./web/helpers.js";
+import { clanSlugFromPath, hasValidSession, resolveEntryClan } from "./web/landing.js";
 import { initSecurity } from "./web/security.js";
 import { changeLog } from "./core/changes.js";
-import { initContainerDb, containerDb } from "./core/container-db.js";
+import { initConfig } from "./core/config.js";
+import { ensureTenantSchema } from "./core/tenant-migration.js";
+import { ensureOperatorBootstrap } from "./core/operators.js";
+import { getContainerDb, initContainerDb } from "./core/container-db.js";
 import { hashPassword, memberEnabledModules, publicUser } from "./core/auth.js";
 import { initEmailConfig } from "./core/email.js";
-import { initCalendarConfig, runSyncAll } from "./core/calendar.js";
+import { initCalendarConfig } from "./core/calendar.js";
 import { users } from "./schema.js";
 import {
   registerModule,
@@ -48,6 +53,7 @@ import {
   runModuleJobs,
 } from "./modules/registry.js";
 import authModule from "./modules/auth/index.js";
+import operatorModule from "./modules/operator/index.js";
 import listsModule from "./modules/lists/index.js";
 import tasksModule from "./modules/tasks/index.js";
 import mealPlanModule from "./modules/mealplan/index.js";
@@ -65,6 +71,21 @@ export interface Env {
   ADMIN_PASSWORD?: string;
   RESEND_API_KEY?: string;
   GOOGLE_API_KEY?: string;
+  CLAN_SLUG?: string;
+  CLAN_NAME?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICE_MONTHLY?: string;
+  STRIPE_PRICE_YEARLY?: string;
+  OPERATOR_USERNAME?: string;
+  OPERATOR_SECRET?: string;
+  OPERATOR_PASSWORD?: string;
+  INSTANCE_OPERATOR_SECRET?: string;
+  TRIAL_DAYS?: string;
+  DELETION_GRACE_DAYS?: string;
+  QUOTA_MEMBERS?: string;
+  QUOTA_CALENDARS?: string;
+  QUOTA_UPLOAD_BYTES?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,6 +202,8 @@ let app: Hono | null = null;
 async function ensureApp(env: Env): Promise<void> {
   if (ready) return ready;
   const boot = (async () => {
+    initConfig(env);
+
     // Apply the drizzle SQL to D1 the same way the suite and the container do:
     // one statement at a time, idempotently (D1 persists between cold starts,
     // so plain CREATE TABLE would explode the second time it ran).
@@ -188,6 +211,7 @@ async function ensureApp(env: Env): Promise<void> {
     await applyMigrationStatements(migratable, migrationStatementsFromText(D1_SCHEMA), {
       idempotent: true,
     });
+    await ensureTenantSchema(migratable);
 
     initStorage(createR2Storage(env.UPLOADS));
 
@@ -213,6 +237,7 @@ async function ensureApp(env: Env): Promise<void> {
     registerModule(adminModule);
 
     await initModules(db, migratable);
+    await ensureOperatorBootstrap(db);
 
     const ctx = new Hono();
 
@@ -223,27 +248,37 @@ async function ensureApp(env: Env): Promise<void> {
       const sinceRaw = c.req.query("since");
       const epochRaw = c.req.query("epoch");
       return c.json(
-        changeLog.snapshot({
-          since: sinceRaw === undefined ? undefined : Number(sinceRaw),
-          sinceEpoch: epochRaw === undefined ? undefined : Number(epochRaw),
-        })
+        changeLog.snapshot(
+          {
+            since: sinceRaw === undefined ? undefined : Number(sinceRaw),
+            sinceEpoch: epochRaw === undefined ? undefined : Number(epochRaw),
+          },
+          getScope(c).clanId
+        )
       );
     });
 
     // Module list for the app shell (enabled state read live via the DbClient).
-    ctx.get("/api/modules", async (c) => c.json(await listModulesStatus()));
+    ctx.get("/api/modules", async (c) =>
+      c.json(await listModulesStatus((await security.scope(c))?.clanId ?? 1))
+    );
 
     // Household member list (wall display + pickers), each with resolved module
     // access — portable twin of the container's /api/members.
     ctx.get("/api/members", security.authenticated, async (c) => {
-      const rows = await db.select().from(users).orderBy(users.id).all();
+      const rows = await db
+        .select()
+        .from(users)
+        .where(eq(users.clanId, getScope(c).clanId))
+        .orderBy(users.id)
+        .all();
       const out: Array<Record<string, unknown>> = [];
       for (const row of rows) {
         const u = toAuthRow(row as unknown as Record<string, unknown>);
         if (!u) continue;
         out.push({
           ...(publicUser(u) ?? {}),
-          enabled_modules: await memberEnabledModules(db, u),
+          enabled_modules: await memberEnabledModules(db, u, getScope(c).clanId),
         });
       }
       return c.json(out);
@@ -251,8 +286,16 @@ async function ensureApp(env: Env): Promise<void> {
 
     // Serve uploaded member photos out of R2. Keys are server-generated, but
     // paths are treated as untrusted anyway.
-    ctx.get("/uploads/*", async (c) => {
-      const key = decodeURIComponent(c.req.path.slice("/uploads/".length));
+    ctx.get("/uploads/*", security.authenticated, async (c) => {
+      let key: string;
+      try {
+        key = decodeURIComponent(c.req.path.slice("/uploads/".length));
+      } catch {
+        return new Response("Not found", { status: 404 });
+      }
+      if (!isPhotoKeyForClan(key, getScope(c).clanId)) {
+        return new Response("Not found", { status: 404 });
+      }
       const file = await storage().get(key);
       if (!file) return new Response("Not found", { status: 404 });
       return new Response(file.bytes, {
@@ -265,6 +308,7 @@ async function ensureApp(env: Env): Promise<void> {
     // mountModules (Hono keeps the first-registered route, exactly like the
     // container entry does).
     ctx.route("/api/auth", authModule.app);
+    ctx.route("/api/operator", operatorModule.app);
 
     mountModules(ctx, {
       authenticated: security.authenticated,
@@ -296,6 +340,17 @@ export default {
       const target = (await hasValidSession(request.headers.get("Cookie"), env.SESSION_SECRET)) ? "/" : "/home";
       return env.ASSETS.fetch(new URL(target, url).toString()) as unknown as Response;
     }
+    if (clanSlugFromPath(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
+      await ensureApp(env);
+      const result = await resolveEntryClan(
+        getContainerDb(),
+        url.pathname,
+        request.headers.get("Cookie"),
+        env.SESSION_SECRET
+      );
+      if (result.status !== 200) return new Response("Not found", { status: result.status });
+      return env.ASSETS.fetch(new URL("/", url).toString()) as unknown as Response;
+    }
     await ensureApp(env);
     return app!.fetch(request, env);
   },
@@ -303,12 +358,11 @@ export default {
   // Cron-triggered background work. The container runs module jobs on in-proc
   // timers; here they run on a schedule instead via runModuleJobs (this cron is
   // 15-minutely, so the tasks list's 30-min materialize just runs more often,
-  // and the lists module's hourly auto-delete runs fine too). Calendar sync
-  // stays explicit; it's the one job without a module-jobs entry. Guards as a
-  // no-op while there are no calendar connections.
+  // and the lists module's hourly auto-delete runs fine too). Calendar sync is
+  // one of those module jobs, so each clan's connections are synced once.
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     await ensureApp(env);
-    await Promise.all([runSyncAll(containerDb), runModuleJobs()]);
+    await runModuleJobs();
     controller.noRetry();
   },
 };

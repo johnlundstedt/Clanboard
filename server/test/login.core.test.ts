@@ -172,7 +172,12 @@ for (const backend of backends) {
       await seedUser(db, { name: "Ada", email: "ada@X.io", login_enabled: true });
       await seedUser(db, { name: "Admin", email: "admin@x.io", is_admin: true, login_enabled: true });
 
-      expect(await auth.findLoginUser(db.db, "Ada", "ADA@x.io")).toEqual({ id: expect.any(Number), email: "ada@X.io" });
+      expect(await auth.findLoginUser(db.db, "Ada", "ADA@x.io")).toEqual({
+        id: expect.any(Number),
+        clan_id: 1,
+        email: "ada@X.io",
+      });
+      expect(await auth.findLoginUser(db.db, "Ada", "ada@x.io", 2)).toBeNull();
       expect(await auth.findLoginUser(db.db, "ada", "ada@x.io")).toBeNull(); // name is case-sensitive
       expect(await auth.findLoginUser(db.db, "Ada", "other@x.io")).toBeNull();
       expect(await auth.findLoginUser(db.db, "Admin", "admin@x.io")).toBeNull(); // exempt
@@ -342,6 +347,8 @@ for (const backend of backends) {
         email: "james@x.io",
         loginEnabled: true,
         passwordHash: auth.hashPassword("Oldpass1!"),
+        locked: true,
+        failedAttempts: 3,
       }).returning().all();
 
       const updated = (await admin.resetMemberPassword(db.db, Number(james.id)))!;
@@ -353,14 +360,41 @@ for (const backend of backends) {
 
       const pw = /Your temporary password is:\s+\n\s+(\S+)/.exec(sent[0].text ?? "")?.[1] ?? "";
       expect(auth.validateNewPassword(pw)).toBeNull();
+      expect(JSON.stringify(updated)).not.toContain(pw);
+      expect(JSON.stringify(updated)).not.toContain("password_hash");
       const user = await auth.verifyCredentials(db.db, "James", pw);
       expect(user.must_change_password).toBe(true);
+      expect(user.locked).toBe(false);
       vi.unstubAllGlobals();
     });
 
     it("resetMemberPassword refuses a member without an email", async () => {
       const [luke] = await db.db.insert(s.users).values({ name: "Luke" }).returning().all();
       await expect(admin.resetMemberPassword(db.db, Number(luke.id))).rejects.toMatchObject({ status: 400 });
+    });
+
+    it("resetMemberPassword leaves credentials and lockout alone when email delivery fails", async () => {
+      const hash = auth.hashPassword("Oldpass1!");
+      const [james] = await db.db.insert(s.users).values({
+        name: "James",
+        email: "james@x.io",
+        loginEnabled: true,
+        passwordHash: hash,
+        locked: true,
+        failedAttempts: 4,
+      }).returning().all();
+
+      const errors: unknown[][] = [];
+      const spy = vi.spyOn(console, "error").mockImplementation((...args) => { errors.push(args); });
+      await expect(admin.resetMemberPassword(db.db, Number(james.id))).rejects.toMatchObject({ status: 400 });
+      spy.mockRestore();
+
+      const row = await db.db.select().from(s.users).where(eq(s.users.id, Number(james.id))).get();
+      expect(row?.passwordHash).toBe(hash);
+      expect(row?.locked).toBe(true);
+      expect(row?.failedAttempts).toBe(4);
+      expect(errors).toEqual([]);
+      await expect(auth.verifyCredentials(db.db, "James", "Oldpass1!")).rejects.toMatchObject({ status: 423 });
     });
   });
 }

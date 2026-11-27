@@ -174,6 +174,7 @@ for (const backend of backends) {
 
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
       expect(me.family_name).toBe("Lundstedt");
+      expect(me.clan_id).toBe(1);
       expect(me.enabled_modules.sort()).toEqual([
         "admin",
         "calendar",
@@ -183,6 +184,16 @@ for (const backend of backends) {
         "tasks",
       ]);
       expect(me.caps).toEqual(fullCapabilities());
+      expect(me.clan_status).toMatchObject({
+        operational_status: "active",
+        billing_status: "active",
+        billing_email: null,
+        verified: true,
+        read_only: false,
+        read_only_reason: null,
+        message: null,
+        upgrade_path: null,
+      });
       expect(JSON.stringify(me)).not.toContain("secret");
       expect(me).not.toHaveProperty("password_hash");
       expect(me).not.toHaveProperty("passwordHash");
@@ -192,6 +203,48 @@ for (const backend of backends) {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
       expect(me.family_name).toBe("Clanboard");
+    });
+
+    it("getMePayload reports suspension and trial expiry for member notices", async () => {
+      const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
+
+      await db.db
+        .update(s.clans)
+        .set({ operationalStatus: "suspended", statusReason: "maintenance" })
+        .where(eq(s.clans.id, 1))
+        .run();
+      let me = await auth.getMePayload(db.db, snakeUserRow(admin));
+      expect(me.clan_status).toMatchObject({
+        operational_status: "suspended",
+        read_only: true,
+        read_only_reason: "operational_status",
+        upgrade_path: "contact_support",
+      });
+      expect(me.clan_status.message).toContain("maintenance");
+
+      await db.db
+        .update(s.clans)
+        .set({ operationalStatus: "active", statusReason: null, billingStatus: "trialing" })
+        .where(eq(s.clans.id, 1))
+        .run();
+      await db.db
+        .insert(s.billingIdentities)
+        .values({
+          email: "trial@example.com",
+          clanId: 1,
+          verifiedAt: new Date().toISOString(),
+          trialEndsAt: new Date(Date.now() - 60_000).toISOString(),
+        })
+        .run();
+      me = await auth.getMePayload(db.db, snakeUserRow(admin));
+      expect(me.clan_status).toMatchObject({
+        billing_status: "trialing",
+        read_only: true,
+        read_only_reason: "trial_expired",
+        trial_expired: true,
+        upgrade_path: "checkout",
+      });
+      expect(me.clan_status.message).toContain("trial has expired");
     });
 
     it("memberEnabledModules: role grants, overrides, and the global gate", async () => {

@@ -1,29 +1,57 @@
+import { sessionFromMe } from "./session.js";
+
 const BASE = "/api";
+let session = null;
+
+export function setApiSession(me) {
+  session = sessionFromMe(me);
+}
+
+export function getApiSession() {
+  return session;
+}
 
 // The browser's IANA timezone, sent on every request so the server can compute
 // "today" in the viewer's local calendar day instead of UTC.
 const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
 
 async function req(path, options = {}) {
+  if (!path.startsWith("/operator/")) {
+    if (/\/(?:clan|clans)\//.test(path) || /clan_id/.test(options.body || "")) {
+      throw new Error("Tenant context is session-scoped");
+    }
+  }
   const headers = {
     "Content-Type": "application/json",
     ...(TIMEZONE ? { "X-Timezone": TIMEZONE } : {}),
     ...(options.headers || {}),
   };
   const res = await fetch(`${BASE}${path}`, { ...options, headers });
+  let errorBody = null;
+  if (!res.ok) {
+    try {
+      errorBody = await res.json();
+    } catch {
+      errorBody = null;
+    }
+  }
   if (res.status === 401) {
-    window.dispatchEvent(new Event("fh:unauthorized"));
-    throw new Error("Not authenticated");
+    const eventName = errorBody?.kiosk_unpaired
+      ? "fh:kiosk-unpaired"
+      : errorBody?.impersonation_expired
+        ? "fh:impersonation-expired"
+        : "fh:unauthorized";
+    window.dispatchEvent(new Event(eventName));
+    const err = new Error(errorBody?.error || "Not authenticated");
+    if (errorBody?.impersonation_expired) err.impersonationExpired = true;
+    if (errorBody?.kiosk_unpaired) err.kioskUnpaired = true;
+    throw err;
   }
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    try {
-      const body = await res.json();
-      if (body.error) message = body.error;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new Error(message);
+    const message = errorBody?.error || `Request failed (${res.status})`;
+    const err = new Error(message);
+    if (errorBody?.upgrade_path) err.upgrade_path = errorBody.upgrade_path;
+    throw err;
   }
   if (res.status === 204) return null;
   return res.json();
@@ -31,15 +59,120 @@ async function req(path, options = {}) {
 
 // --- Auth --------------------------------------------------------------------
 export const getMe = () => req("/auth/me");
-export const login = (name, password) =>
-  req("/auth/login", { method: "POST", body: JSON.stringify({ name, password }) });
+export const login = (name, password, slug) =>
+  req("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ name, password, ...(slug ? { slug } : {}) }),
+  });
+export const pairKiosk = (slug, token) =>
+  req("/auth/kiosk/pair", {
+    method: "POST",
+    body: JSON.stringify({ slug, token }),
+  });
 export const logout = () => req("/auth/logout", { method: "POST" });
-export const forgotPassword = (name, email) =>
-  req("/auth/forgot-password", { method: "POST", body: JSON.stringify({ name, email }) });
+export const forgotPassword = (name, email, slug) =>
+  req("/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ name, email, ...(slug ? { slug } : {}) }),
+  });
 export const setPassword = (currentPassword, newPassword) =>
   req("/auth/set-password", {
     method: "POST",
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+export const resendVerification = (email) =>
+  req("/auth/signup/resend", { method: "POST", body: JSON.stringify({ email }) });
+export const verifyEmail = (token) =>
+  req("/auth/signup/verify", { method: "POST", body: JSON.stringify({ token }) });
+export const signup = (details) =>
+  req("/auth/signup", { method: "POST", body: JSON.stringify(details) });
+export const acceptInvite = (details) =>
+  req("/auth/invites/accept", { method: "POST", body: JSON.stringify(details) });
+export const startCheckout = (plan) =>
+  req("/auth/billing/checkout", { method: "POST", body: JSON.stringify({ plan }) });
+export const openBillingPortal = () =>
+  req("/auth/billing/portal", { method: "POST" });
+export const getBillingSummary = () => req("/auth/billing/summary");
+const auditQuery = (filters = {}) => {
+  const params = new URLSearchParams();
+  if (filters.query) params.set("query", filters.query);
+  if (filters.action) params.set("action", filters.action);
+  if (filters.actorType) params.set("actor_type", filters.actorType);
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  if (filters.limit) params.set("limit", String(filters.limit));
+  const suffix = params.toString();
+  return suffix ? `?${suffix}` : "";
+};
+export const getClanAudit = (filters = {}) => req(`/admin/audit${auditQuery(filters)}`);
+export const getInstanceAudit = (filters = {}) => req(`/operator/audit${auditQuery(filters)}`);
+export const getKioskDevices = () => req("/admin/devices");
+export const createKioskDevice = (label) =>
+  req("/admin/devices", { method: "POST", body: JSON.stringify({ label }) });
+export const renameKioskDevice = (id, label) =>
+  req(`/admin/devices/${id}`, { method: "PATCH", body: JSON.stringify({ label }) });
+export const regenerateKioskDevice = (id) =>
+  req(`/admin/devices/${id}/regenerate`, { method: "POST" });
+export const revokeKioskDevice = (id) =>
+  req(`/admin/devices/${id}/revoke`, { method: "POST" });
+export const transferOwnership = (userId, reason) =>
+  req("/auth/billing/transfer-owner", {
+    method: "POST",
+    body: JSON.stringify({ user_id: userId, reason }),
+  });
+export const getOperatorBillingSummary = (clanId) =>
+  req(`/operator/clans/${clanId}/billing/summary`);
+export const getOperatorSession = () => req("/operator/session");
+export const operatorLogin = (username, password) =>
+  req("/operator/login", { method: "POST", body: JSON.stringify({ username, password }) });
+export const startImpersonation = (clanId, details) =>
+  req(`/operator/clans/${clanId}/impersonate`, {
+    method: "POST",
+    body: JSON.stringify(details),
+  });
+export const endImpersonation = (details) =>
+  req("/operator/impersonation/end", { method: "POST", body: JSON.stringify(details) });
+export const getOperatorClans = (filters = {}) => {
+  const params = new URLSearchParams();
+  if (filters.query) params.set("query", filters.query);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.plan) params.set("plan", filters.plan);
+  const suffix = params.toString();
+  return req(`/operator/clans${suffix ? `?${suffix}` : ""}`);
+};
+export const getOperatorClan = (clanId) => req(`/operator/clans/${clanId}`);
+export const getOperatorClanLifecycle = (clanId) => req(`/operator/clans/${clanId}/lifecycle`);
+export const exportOperatorClan = (clanId, details = {}) => {
+  const params = new URLSearchParams();
+  if (details.reason) params.set("reason", details.reason);
+  if (details.override) params.set("override", "true");
+  const suffix = params.toString();
+  return req(`/operator/clans/${clanId}/export${suffix ? `?${suffix}` : ""}`);
+};
+export const anonymizeOperatorClan = (clanId, details) =>
+  req(`/operator/clans/${clanId}/anonymize`, { method: "POST", body: JSON.stringify(details) });
+export const deleteOperatorClan = (clanId, details) =>
+  req(`/operator/clans/${clanId}/delete`, { method: "POST", body: JSON.stringify(details) });
+export const operatorSetPricing = (clanId, details) =>
+  req(`/operator/clans/${clanId}/pricing`, { method: "POST", body: JSON.stringify(details) });
+export const operatorSetStatus = (clanId, details) =>
+  req(`/operator/clans/${clanId}/status`, { method: "POST", body: JSON.stringify(details) });
+export const operatorSetQuotas = (clanId, details) =>
+  req(`/operator/clans/${clanId}/quotas`, { method: "POST", body: JSON.stringify(details) });
+export const operatorRefund = (clanId, details) =>
+  req(`/operator/clans/${clanId}/billing/refund`, {
+    method: "POST",
+    body: JSON.stringify(details),
+  });
+export const operatorCancelSubscription = (clanId, details) =>
+  req(`/operator/clans/${clanId}/billing/cancel`, {
+    method: "POST",
+    body: JSON.stringify(details),
+  });
+export const operatorReconcileBilling = (clanId, details) =>
+  req(`/operator/clans/${clanId}/billing/reconcile`, {
+    method: "POST",
+    body: JSON.stringify(details),
   });
 
 // --- Modules / nav -----------------------------------------------------------
@@ -108,9 +241,16 @@ export const reverseGeocode = (lat, lon) =>
 export const getAdminModules = () => req("/admin/modules");
 export const setModuleEnabled = (name, enabled) =>
   req(`/admin/modules/${name}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+export const exportClanData = () => req("/admin/export");
 export const getAdminSettings = () => req("/admin/settings");
 export const setAdminSettings = (s) =>
   req("/admin/settings", { method: "POST", body: JSON.stringify(s) });
+export const getHolidays = () => req("/admin/holidays");
+export const createHoliday = (holiday) =>
+  req("/admin/holidays", { method: "POST", body: JSON.stringify(holiday) });
+export const updateHoliday = (id, holiday) =>
+  req(`/admin/holidays/${id}`, { method: "PATCH", body: JSON.stringify(holiday) });
+export const deleteHoliday = (id) => req(`/admin/holidays/${id}`, { method: "DELETE" });
 export const getRoles = () => req("/admin/roles");
 export const getRoleCapabilities = () => req("/admin/role-capabilities");
 export const createRole = (role) =>

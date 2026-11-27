@@ -6,22 +6,27 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import bcrypt from "bcryptjs";
 import { drizzle as drizzleFromSqlite } from "drizzle-orm/better-sqlite3";
-import { db, memberEnabledModules } from "./db.js";
-import { containerDb, initContainerDb } from "./core/container-db.js";
-import { publicUser } from "./core/auth.js";
+import { db } from "./db.js";
+import { initContainerDb } from "./core/container-db.js";
+import { memberEnabledModules, publicUser } from "./core/auth.js";
 import { initEmailConfig } from "./core/email.js";
 import { initCalendarConfig } from "./core/calendar.js";
 import { createFsStorage } from "./core/storage-fs.js";
-import { createSecurity } from "./web/helpers.js";
-import { hasValidSession } from "./web/landing.js";
-import { initSecurity } from "./web/security.js";
+import { isPhotoKeyForClan } from "./core/storage.js";
+import { createSecurity, getScope } from "./web/helpers.js";
+import { hasValidSession, resolveEntryClan } from "./web/landing.js";
+import { initSecurity, security as getSecurity } from "./web/security.js";
 import { initStorage, storage } from "./web/storage.js";
 import { registerModule, initModules, mountModules, startModuleJobs, listModulesStatus } from "./modules/registry.js";
 import { setupRealtime, broadcast as rawWsBroadcast } from "./realtime.js";
 import { bindWsBroadcast } from "./web/events.js";
 import { changeLog } from "./core/changes.js";
+import { initConfig } from "./core/config.js";
+import { ensureTenantSchema } from "./core/tenant-migration.js";
+import { ensureOperatorBootstrap } from "./core/operators.js";
 
 import authModule from "./modules/auth/index.js";
+import operatorModule from "./modules/operator/index.js";
 import listsModule from "./modules/lists/index.js";
 import tasksModule from "./modules/tasks/index.js";
 import mealPlanModule from "./modules/mealplan/index.js";
@@ -29,8 +34,12 @@ import calendarModule from "./modules/calendar/index.js";
 import dashboardModule from "./modules/dashboard/index.js";
 import adminModule from "./modules/admin/index.js";
 
+initConfig(process.env);
+
 const cwd = process.cwd();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+await ensureTenantSchema(db);
 
 // --- First-run bootstrap: create an admin account if there are no users ------
 const userCount = (db.prepare("SELECT COUNT(*) AS c FROM users").get() as { c: number }).c;
@@ -65,6 +74,7 @@ const drizzleDb = drizzleFromSqlite(db);
 initContainerDb(drizzleDb);
 
 await initModules(drizzleDb, db);
+await ensureOperatorBootstrap(drizzleDb);
 
 const secret = process.env.SESSION_SECRET || "clanboard-dev-secret-change-me";
 const security = createSecurity(drizzleDb, secret, process.env.NODE_ENV === "production");
@@ -77,18 +87,29 @@ const app = new Hono();
 
 // Public endpoints (login + module list for the app shell)
 app.route("/api/auth", authModule.app);
-app.get("/api/modules", async (c) => c.json(await listModulesStatus()));
+app.route("/api/operator", operatorModule.app);
+app.get("/api/modules", async (c) =>
+  c.json(await listModulesStatus((await security.scope(c))?.clanId ?? 1))
+);
 
 // Household member list (for the wall display and member pickers), each with
 // their resolved module access. Any authenticated user can view it.
-app.get("/api/members", security.authenticated, (c) => {
-  const rows = db.prepare("SELECT * FROM users ORDER BY id").all() as Array<Record<string, unknown>>;
-  return c.json(
-    rows.map((u) => ({
+app.get("/api/members", security.authenticated, async (c) => {
+  const clanId = getScope(c).clanId;
+  const rows = db
+    .prepare("SELECT * FROM users WHERE clan_id = ? ORDER BY id")
+    .all(clanId) as Array<Record<string, unknown>>;
+  const out = await Promise.all(
+    rows.map(async (u) => ({
       ...publicUser(u as unknown as import("./core/auth.js").AuthUserRow),
-      enabled_modules: memberEnabledModules(Number(u.id)),
+      enabled_modules: await memberEnabledModules(
+        drizzleDb,
+        u as unknown as import("./core/auth.js").AuthUserRow,
+        clanId
+      ),
     }))
   );
+  return c.json(out);
 });
 
 // Changes poll: "what changed after revision N on epoch E?" Returns distinct
@@ -102,7 +123,7 @@ app.get("/api/changes", security.authenticated, (c) => {
     since: sinceRaw === undefined ? undefined : Number(sinceRaw),
     sinceEpoch: epochRaw === undefined ? undefined : Number(epochRaw),
   };
-  return c.json(changeLog.snapshot(req));
+  return c.json(changeLog.snapshot(req, getScope(c).clanId));
 });
 
 mountModules(app, { authenticated: security.authenticated, guards: { admin: security.requireAdmin } });
@@ -112,8 +133,16 @@ mountModules(app, { authenticated: security.authenticated, guards: { admin: secu
 // as untrusted anyway.
 const dataDir = process.env.DATA_DIR || path.join(cwd, "data");
 initStorage(createFsStorage(path.join(dataDir, "uploads")));
-app.get("/uploads/*", async (c) => {
-  const key = decodeURIComponent(c.req.path.slice("/uploads/".length));
+app.get("/uploads/*", security.authenticated, async (c) => {
+  let key: string;
+  try {
+    key = decodeURIComponent(c.req.path.slice("/uploads/".length));
+  } catch {
+    return new Response("Not found", { status: 404 });
+  }
+  if (!isPhotoKeyForClan(key, getScope(c).clanId)) {
+    return new Response("Not found", { status: 404 });
+  }
   const file = await storage().get(key);
   if (!file) return new Response("Not found", { status: 404 });
   return new Response(file.bytes, {
@@ -124,6 +153,14 @@ app.get("/uploads/*", async (c) => {
 
 // Serve the built client in production
 const publicDir = path.join(__dirname, "..", "public");
+
+// SPA fallback: any unmapped path returns the app shell.
+let indexContent = "";
+try {
+  indexContent = fs.readFileSync(path.join(publicDir, "index.html"), "utf8");
+} catch (err) {
+  console.error("[static] missing client index.html:", err);
+}
 
 // Marketing homepage: signed-out visitors to "/" get home.html; signed-in
 // users fall through to the app shell (same rule as the Worker).
@@ -138,21 +175,26 @@ app.get("/", async (c, next) => {
   return c.html(homeContent, 200);
 });
 
+// Clan entry URLs resolve before static/SPA fallback. A signed-in user cannot
+// switch clans by changing the URL; an unknown slug gets a generic 404.
+const clanEntry = async (c: import("hono").Context) => {
+  const result = await resolveEntryClan(drizzleDb, c.req.path, c.req.header("Cookie"), secret);
+  if (result.status !== 200) return c.text("Not found", result.status);
+  return c.html(indexContent || "Clanboard API is running", 200);
+};
+app.get("/c/:slug", clanEntry);
+app.get("/c/:slug/*", clanEntry);
+
 app.use("/*", serveStatic({ root: publicDir }));
 
 // SPA fallback: any unmapped path returns the app shell.
-const indexHtml = path.join(publicDir, "index.html");
-let indexContent = "";
-try {
-  indexContent = fs.readFileSync(indexHtml, "utf8");
-} catch (err) {
-  console.error("[static] missing client index.html:", err);
-}
 app.get("*", (c) => c.html(indexContent || "Clanboard API is running", 200));
 
 const PORT = Number(process.env.PORT || 3001);
 const server = serve({ fetch: app.fetch, port: PORT });
-setupRealtime(server);
+setupRealtime(server, async (cookieHeader: string | null) =>
+  (await getSecurity().scopeFromCookieHeader(cookieHeader))?.clanId ?? null
+);
 bindWsBroadcast(rawWsBroadcast);
 startModuleJobs();
 

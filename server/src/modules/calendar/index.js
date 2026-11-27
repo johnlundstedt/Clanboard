@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { notifyCalendar } from "../../web/events.js";
-import { containerDb } from "../../core/container-db.js";
-import { numParam, readJson, respond } from "../../web/helpers.js";
+import { getContainerDb } from "../../core/container-db.js";
+import { getDb, getScope, numParam, readJson, respond } from "../../web/helpers.js";
 import * as core from "../../core/calendar.js";
 
 async function migrate(db) {
@@ -51,14 +51,14 @@ async function migrate(db) {
 const app = new Hono();
 
 // --- Connections (admin-managed) ---------------------------------------------
-app.get("/connections", (c) => respond(c, () => core.listConnections(containerDb)));
+app.get("/connections", (c) => respond(c, () => core.listConnections(getDb(c), getScope(c).clanId)));
 
 app.post("/connections", (c) =>
   respond(c, async () => {
     const body = await readJson(c);
-    const conn = await core.createConnection(containerDb, body);
+    const conn = await core.createConnection(getDb(c), body, getScope(c).clanId);
     // Fire-and-forget first sync; the result surfaces in GET /sync runs.
-    core.syncConnection(containerDb, conn).catch(() => {});
+    core.syncConnection(getDb(c), conn).catch(() => {});
     return conn;
   }, { status: 201 })
 );
@@ -66,14 +66,14 @@ app.post("/connections", (c) =>
 app.patch("/connections/:id", (c) =>
   respond(c, async () => {
     const body = await readJson(c);
-    return core.updateConnection(containerDb, numParam(c, "id"), body);
+    return core.updateConnection(getDb(c), numParam(c, "id"), body, getScope(c).clanId);
   })
 );
 
 app.delete("/connections/:id", (c) =>
   respond(c, async () => {
-    await core.deleteConnection(containerDb, numParam(c, "id"));
-    notifyCalendar();
+    await core.deleteConnection(getDb(c), numParam(c, "id"), getScope(c).clanId);
+    notifyCalendar(getScope(c).clanId);
     return null;
   }, { status: 204 })
 );
@@ -84,18 +84,19 @@ app.delete("/connections/:id", (c) =>
 app.get("/", (c) =>
   respond(c, () =>
     core.getEvents(
-      containerDb,
+      getDb(c),
       c.req.query("start") || new Date().toISOString(),
       c.req.query("end"),
-      c.get("timezone")
+      c.get("timezone"),
+      getScope(c).clanId
     )
   )
 );
 
 app.post("/sync", (c) =>
   respond(c, async () => {
-    const result = await core.runSyncAll(containerDb);
-    notifyCalendar();
+    const result = await core.runSyncAll(getDb(c), getScope(c).clanId);
+    notifyCalendar(getScope(c).clanId);
     return { ok: true, counts: result.counts, errors: result.errors };
   })
 );
@@ -104,9 +105,9 @@ const jobs = [
   {
     name: "google-calendar-sync",
     intervalMs: 15 * 60 * 1000,
-    run: async () => {
-      const result = await core.runSyncAll(containerDb);
-      notifyCalendar();
+    run: async (clanId) => {
+      const result = await core.runSyncAll(getContainerDb(), clanId);
+      notifyCalendar(clanId);
       return result;
     },
   },

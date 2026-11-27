@@ -6,6 +6,7 @@ import { localDayStr, localTimeStr } from "../modules/tasks/recurrence.js";
 
 export interface ConnectionWire {
   id: number;
+  clan_id?: number;
   provider: string;
   label: string | null;
   calendar_id: string;
@@ -20,6 +21,7 @@ export interface ConnectionWire {
 function mapConnection(c: typeof calendarConnections.$inferSelect): ConnectionWire {
   return {
     id: c.id,
+    clan_id: c.clanId,
     provider: c.provider,
     label: c.label,
     calendar_id: c.calendarId,
@@ -103,18 +105,24 @@ export function parseCalendarId(input: unknown): string | null {
   return null;
 }
 
-export async function listConnections(db: DbClient): Promise<ConnectionWire[]> {
-  const rows = await db.select().from(calendarConnections).orderBy(asc(calendarConnections.id)).all();
+export async function listConnections(db: DbClient, clanId = 1): Promise<ConnectionWire[]> {
+  const rows = await db
+    .select()
+    .from(calendarConnections)
+    .where(eq(calendarConnections.clanId, clanId))
+    .orderBy(asc(calendarConnections.id))
+    .all();
   return rows.map(mapConnection);
 }
 
-export async function createConnection(db: DbClient, body: Record<string, unknown>) {
+export async function createConnection(db: DbClient, body: Record<string, unknown>, clanId = 1) {
   const { provider, label, calendar_id, api_key, color } = body;
   const parsed = parseCalendarId(calendar_id);
   if (!parsed) throw badRequest("Enter a Google Calendar ID or a calendar share link.");
   const [conn] = await db
     .insert(calendarConnections)
     .values({
+      clanId,
       provider: (provider as string) || "google",
       label: (label as string | null) ?? null,
       calendarId: parsed,
@@ -126,8 +134,17 @@ export async function createConnection(db: DbClient, body: Record<string, unknow
   return mapConnection(conn);
 }
 
-export async function updateConnection(db: DbClient, id: number, body: Record<string, unknown>) {
-  const existing = await db.select().from(calendarConnections).where(eq(calendarConnections.id, id)).get();
+export async function updateConnection(
+  db: DbClient,
+  id: number,
+  body: Record<string, unknown>,
+  clanId = 1
+) {
+  const existing = await db
+    .select()
+    .from(calendarConnections)
+    .where(and(eq(calendarConnections.id, id), eq(calendarConnections.clanId, clanId)))
+    .get();
   if (!existing) throw notFound("Not found");
   const { label, calendar_id, api_key, color, enabled } = body;
 
@@ -146,13 +163,20 @@ export async function updateConnection(db: DbClient, id: number, body: Record<st
       color: color !== undefined ? (color as string | null) : existing.color,
       enabled: enabled !== undefined ? Boolean(enabled) : existing.enabled,
     })
-    .where(eq(calendarConnections.id, id))
+    .where(and(eq(calendarConnections.id, id), eq(calendarConnections.clanId, clanId)))
     .run();
   return { ok: true };
 }
 
-export async function deleteConnection(db: DbClient, id: number) {
-  await db.delete(calendarConnections).where(eq(calendarConnections.id, id)).run();
+export async function deleteConnection(db: DbClient, id: number, clanId = 1) {
+  await db
+    .delete(calendarCache)
+    .where(and(eq(calendarCache.clanId, clanId), eq(calendarCache.connectionId, id)))
+    .run();
+  await db
+    .delete(calendarConnections)
+    .where(and(eq(calendarConnections.id, id), eq(calendarConnections.clanId, clanId)))
+    .run();
   return { ok: true };
 }
 
@@ -182,7 +206,8 @@ export async function getEvents(
   db: DbClient,
   start: string,
   end?: string,
-  timezone?: string
+  timezone?: string,
+  clanId = 1
 ): Promise<EventWire[]> {
   const rows = await db
     .select({
@@ -199,9 +224,16 @@ export async function getEvents(
       calendarLabel: calendarConnections.label,
     })
     .from(calendarCache)
-    .innerJoin(calendarConnections, eq(calendarConnections.id, calendarCache.connectionId))
+    .innerJoin(
+      calendarConnections,
+      and(
+        eq(calendarConnections.id, calendarCache.connectionId),
+        eq(calendarConnections.clanId, clanId)
+      )
+    )
     .where(
       and(
+        eq(calendarCache.clanId, clanId),
         gte(calendarCache.startAt, start),
         eq(calendarConnections.enabled, true),
         end ? lt(calendarCache.startAt, end) : undefined
@@ -291,6 +323,7 @@ function normalizeEnd(item: GcalItem): string | null {
 // the realtime event on success (the framework-owned part stays in adapters).
 export async function syncConnection(db: DbClient, conn: ConnectionWire) {
   if (!conn.enabled) return { skipped: 0 };
+  const clanId = conn.clan_id ?? 1;
 
   const timeMin = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
   const timeMax = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString();
@@ -305,7 +338,7 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
     await db
       .update(calendarConnections)
       .set({ lastSyncError: message })
-      .where(eq(calendarConnections.id, conn.id))
+      .where(and(eq(calendarConnections.id, conn.id), eq(calendarConnections.clanId, clanId)))
       .run();
     return { skipped: 0, error: message };
   }
@@ -319,6 +352,7 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
     await db
       .insert(calendarCache)
       .values({
+        clanId,
         connectionId: conn.id,
         eventId: item.id,
         summary: item.summary || "(untitled)",
@@ -330,7 +364,7 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
         color: item.colorId || conn.color || null,
       })
       .onConflictDoUpdate({
-        target: [calendarCache.connectionId, calendarCache.eventId],
+        target: [calendarCache.clanId, calendarCache.connectionId, calendarCache.eventId],
         set: {
           summary: sql`excluded.summary`,
           location: sql`excluded.location`,
@@ -349,12 +383,13 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
     const ids = [...seen];
     await db
       .delete(calendarCache)
-      .where(
-        and(
-          eq(calendarCache.connectionId, conn.id),
-          sql`${calendarCache.eventId} NOT IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`
+        .where(
+          and(
+            eq(calendarCache.clanId, clanId),
+            eq(calendarCache.connectionId, conn.id),
+            sql`${calendarCache.eventId} NOT IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`
+          )
         )
-      )
       .run();
   }
 
@@ -362,14 +397,24 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
   await db
     .update(calendarConnections)
     .set({ lastSyncedAt: new Date().toISOString(), lastSyncError: null })
-    .where(eq(calendarConnections.id, conn.id))
+    .where(and(eq(calendarConnections.id, conn.id), eq(calendarConnections.clanId, clanId)))
     .run();
 
   return { inserted: seen.size };
 }
 
-export async function runSyncAll(db: DbClient) {
-  const conns = (await db.select().from(calendarConnections).where(eq(calendarConnections.enabled, true)).all()).map(mapConnection);
+export async function runSyncAll(db: DbClient, clanId?: number) {
+  const conns = (
+    await db
+      .select()
+      .from(calendarConnections)
+      .where(
+        clanId === undefined
+          ? eq(calendarConnections.enabled, true)
+          : and(eq(calendarConnections.clanId, clanId), eq(calendarConnections.enabled, true))
+      )
+      .all()
+  ).map(mapConnection);
   const counts: Array<Record<string, unknown>> = [];
   const errors: string[] = [];
   for (const conn of conns) {

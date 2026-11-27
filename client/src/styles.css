@@ -167,6 +167,29 @@ input:focus, select:focus, textarea:focus {
   min-width: 0;
 }
 
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--amber);
+  border-radius: var(--radius);
+  background: var(--badge-amber-bg);
+  color: var(--badge-amber-fg);
+}
+
+.status-banner--urgent {
+  border-left-color: var(--red);
+  background: var(--badge-red-bg);
+  color: var(--badge-red-fg);
+}
+
+.status-banner p { margin: 0.2rem 0 0; }
+
 .muted { color: var(--muted); }
 .small { font-size: 0.85rem; }
 
@@ -565,6 +588,7 @@ input:focus, select:focus, textarea:focus {
 
 /* Header avatar menu: the avatar becomes the trigger, with a 44px hit target to
    match the kiosk sidebar's touch-friendly avatar. */
+.nav-clan { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; margin-right: 0.35rem; }
 .nav-user { position: relative; display: inline-flex; }
 .nav-avatar-btn {
   border: none;
@@ -903,3 +927,16 @@ input:focus, select:focus, textarea:focus {
 /* Footer: destructive action kept well away from the right-aligned Save/Cancel. */
 .form-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .form-actions .spacer { flex: 1; }
+.billing-card { width: min(52rem, 100%); max-height: 90vh; overflow: auto; display: grid; gap: 1rem; }
+.billing-status { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.billing-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.6rem; margin: 0; }
+.billing-facts > div { border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.8rem; }
+.billing-facts dt { color: var(--muted); font-size: 0.8rem; }
+.billing-facts dd { margin: 0.2rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.billing-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.8rem; }
+.billing-plan { border: 1px solid var(--border); border-radius: 10px; padding: 1rem; display: grid; gap: 0.6rem; justify-items: start; }
+.billing-plan--current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.billing-price { font-size: 1.5rem; font-weight: 700; }
+.billing-invoices { display: grid; gap: 0.5rem; }
+.billing-invoices > .row { border-bottom: 1px solid var(--border); padding: 0.4rem 0; }
+.admin-panel label { display: grid; gap: 0.3rem; margin: 0.6rem 0; }

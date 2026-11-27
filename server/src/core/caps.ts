@@ -9,6 +9,7 @@ export interface LoggedInUser {
   is_admin?: boolean | number;
   is_kiosk?: boolean | number;
   role_id?: number | null;
+  clanId?: number;
 }
 
 function safeCaps(json: string | null): Record<string, unknown> {
@@ -26,7 +27,8 @@ function safeCaps(json: string | null): Record<string, unknown> {
 // DbClient so the same logic runs against better-sqlite3 and D1.
 export async function memberCapabilities(
   db: DbClient,
-  user: LoggedInUser | null | undefined
+  user: LoggedInUser | null | undefined,
+  clanId = user?.clanId ?? 1
 ): Promise<Record<string, Record<string, boolean>>> {
   if (!user || user.is_admin) return fullCapabilities();
   const caps = fullCapabilities();
@@ -35,7 +37,13 @@ export async function memberCapabilities(
     const grant = await db
       .select()
       .from(roleModules)
-      .where(and(eq(roleModules.roleId, user.role_id), eq(roleModules.name, module)))
+        .where(
+          and(
+            eq(roleModules.clanId, clanId),
+            eq(roleModules.roleId, user.role_id),
+            eq(roleModules.name, module)
+          )
+        )
       .get();
     if (!grant) {
       caps[module] = Object.fromEntries(keys.map((k) => [k, false]));

@@ -4,10 +4,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "npm run test:routes && npm run test:api && npm run test:status",
+    "test:routes": "node scripts/check-routes.mjs",
+    "test:api": "node scripts/check-api-session.mjs",
+    "test:status": "node scripts/check-status.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.48.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

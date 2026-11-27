@@ -9,8 +9,9 @@ export function TaskIcon({ name, size = 18 }) {
 }
 
 // A popover picker: search box + grid of icons. Shows a "refresh/auto" control
-// to clear the manual choice back to auto-assign.
-export function IconPicker({ value, onChange }) {
+// to clear the manual choice back to auto-assign. Pass `autoIcon` to preview the
+// icon that will be auto-assigned when no manual choice is set.
+export function IconPicker({ value, onChange, autoIcon = null }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -26,9 +27,15 @@ export function IconPicker({ value, onChange }) {
           className="row"
           style={{ gap: "6px", padding: "0.3rem 0.6rem" }}
           onClick={() => setOpen((v) => !v)}
+          title={!value && autoIcon ? `Auto: ${autoIcon}` : undefined}
         >
           {value ? (
             <TaskIcon name={value} size={18} />
+          ) : autoIcon ? (
+            <>
+              <TaskIcon name={autoIcon} size={18} />
+              <span style={{ color: "var(--muted)" }}>auto</span>
+            </>
           ) : (
             <span style={{ color: "var(--muted)" }}>auto</span>
           )}
@@ -62,6 +69,7 @@ export function IconPicker({ value, onChange }) {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: "2px", maxHeight: 180, overflowY: "auto" }}>
               {filtered.map(([name]) => {
                 const Icon = resolveIcon(name);
+                const active = (value || autoIcon) === name;
                 return (
                   <button
                     key={name}
@@ -72,8 +80,8 @@ export function IconPicker({ value, onChange }) {
                       display: "flex", alignItems: "center", justifyContent: "center",
                       padding: "4px", border: "none", background: "transparent",
                       borderRadius: 6,
-                      color: value === name ? "var(--accent)" : undefined,
-                      background: value === name ? "var(--accent-soft)" : undefined,
+                      color: active ? "var(--accent)" : undefined,
+                      background: active ? "var(--accent-soft)" : undefined,
                     }}
                   >
                     <Icon size={18} />

@@ -1,7 +1,7 @@
 import { and, asc, eq, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { getSetting } from "./db.js";
-import { listItems, lists } from "../schema.js";
+import { clans, listItems, lists } from "../schema.js";
 import { badRequest, notFound } from "./errors.js";
 
 interface ListItemWire {
@@ -35,12 +35,17 @@ function mapListRow(l: typeof lists.$inferSelect): ListWire {
   return { id: l.id, name: l.name, created_at: l.createdAt };
 }
 
-export async function listLists(db: DbClient) {
-  const rows = await db.select().from(lists).orderBy(asc(lists.id)).all();
+export async function listLists(db: DbClient, clanId = 1) {
+  const rows = await db
+    .select()
+    .from(lists)
+    .where(eq(lists.clanId, clanId))
+    .orderBy(asc(lists.id))
+    .all();
   const items = await db
     .select()
     .from(listItems)
-    .where(isNull(listItems.deletedAt))
+    .where(and(eq(listItems.clanId, clanId), isNull(listItems.deletedAt)))
     .orderBy(asc(listItems.id))
     .all();
   const byList = new Map<number, ListItemWire[]>();
@@ -56,32 +61,42 @@ export async function listLists(db: DbClient) {
   });
 }
 
-export async function createList(db: DbClient, name: string | undefined) {
+export async function createList(db: DbClient, name: string | undefined, clanId = 1) {
   if (!name || !name.trim()) throw badRequest("name is required");
-  const [row] = await db.insert(lists).values({ name: name.trim() }).returning().all();
+  const [row] = await db.insert(lists).values({ clanId, name: name.trim() }).returning().all();
   const out = mapListRow(row);
   out.items = [];
   return out;
 }
 
-export async function deleteList(db: DbClient, listId: number) {
-  await db.delete(lists).where(eq(lists.id, listId)).run();
+export async function deleteList(db: DbClient, listId: number, clanId = 1) {
+  await db.delete(listItems).where(and(eq(listItems.clanId, clanId), eq(listItems.listId, listId))).run();
+  await db.delete(lists).where(and(eq(lists.id, listId), eq(lists.clanId, clanId))).run();
   return { ok: true };
 }
 
-export async function addItem(db: DbClient, listId: number, text: string | undefined) {
+export async function addItem(db: DbClient, listId: number, text: string | undefined, clanId = 1) {
   if (!text || !text.trim()) throw badRequest("text is required");
-  const list = await db.select({ id: lists.id }).from(lists).where(eq(lists.id, listId)).get();
+  const list = await db
+    .select({ id: lists.id })
+    .from(lists)
+    .where(and(eq(lists.id, listId), eq(lists.clanId, clanId)))
+    .get();
   if (!list) throw notFound("list not found");
   const [row] = await db
     .insert(listItems)
-    .values({ listId, text: text.trim() })
+    .values({ clanId, listId, text: text.trim() })
     .returning()
     .all();
   return mapItemRow(row);
 }
 
-export async function toggleItem(db: DbClient, itemId: number, checked: unknown) {
+export async function toggleItem(
+  db: DbClient,
+  itemId: number,
+  checked: unknown,
+  clanId = 1
+) {
   const isChecked = Boolean(checked);
   await db
     .update(listItems)
@@ -91,59 +106,64 @@ export async function toggleItem(db: DbClient, itemId: number, checked: unknown)
       // checked we stamp now, and unchecking clears it so time stops counting.
       checkedAt: isChecked ? sql`(datetime('now'))` : null,
     })
-    .where(eq(listItems.id, itemId))
+    .where(and(eq(listItems.id, itemId), eq(listItems.clanId, clanId)))
     .run();
   return { ok: true };
 }
 
-export async function updateItem(db: DbClient, itemId: number, text: string | undefined) {
+export async function updateItem(
+  db: DbClient,
+  itemId: number,
+  text: string | undefined,
+  clanId = 1
+) {
   if (!text || !text.trim()) throw badRequest("text is required");
-  const existing = await db
-    .select({ id: listItems.id })
-    .from(listItems)
-    .where(eq(listItems.id, itemId))
-    .get();
+  const where = and(eq(listItems.id, itemId), eq(listItems.clanId, clanId));
+  const existing = await db.select({ id: listItems.id }).from(listItems).where(where).get();
   if (!existing) throw notFound("item not found");
-  await db
-    .update(listItems)
-    .set({ text: text.trim() })
-    .where(eq(listItems.id, itemId))
-    .run();
+  await db.update(listItems).set({ text: text.trim() }).where(where).run();
   return { ok: true };
 }
 
-export async function moveItem(db: DbClient, itemId: number, listId: number | undefined) {
+export async function moveItem(
+  db: DbClient,
+  itemId: number,
+  listId: number | undefined,
+  clanId = 1
+) {
   if (!listId || !Number.isInteger(listId)) throw badRequest("listId is required");
-  const existing = await db
-    .select({ id: listItems.id })
-    .from(listItems)
-    .where(eq(listItems.id, itemId))
-    .get();
+  const where = and(eq(listItems.id, itemId), eq(listItems.clanId, clanId));
+  const existing = await db.select({ id: listItems.id }).from(listItems).where(where).get();
   if (!existing) throw notFound("item not found");
   const dst = await db
     .select({ id: lists.id })
     .from(lists)
-    .where(eq(lists.id, listId))
+    .where(and(eq(lists.id, listId), eq(lists.clanId, clanId)))
     .get();
   if (!dst) throw notFound("list not found");
-  await db.update(listItems).set({ listId }).where(eq(listItems.id, itemId)).run();
+  await db.update(listItems).set({ listId }).where(where).run();
   return { ok: true };
 }
 
-export async function removeItem(db: DbClient, itemId: number) {
-  await db.delete(listItems).where(eq(listItems.id, itemId)).run();
+export async function removeItem(db: DbClient, itemId: number, clanId = 1) {
+  await db.delete(listItems).where(and(eq(listItems.id, itemId), eq(listItems.clanId, clanId))).run();
   return { ok: true };
 }
 
 // Soft-delete every checked item whose checked_at is older than `minutes`,
 // returning how many rows were tombstoned. Left for the hourly background job,
 // but exported + tested so a caller can run a cleanup pass directly.
-export async function deleteCheckedItemsOlderThan(db: DbClient, minutes: number): Promise<number> {
+export async function deleteCheckedItemsOlderThan(
+  db: DbClient,
+  minutes: number,
+  clanId = 1
+): Promise<number> {
   const res = await db
     .update(listItems)
     .set({ deletedAt: sql`(datetime('now'))` })
     .where(
       and(
+        eq(listItems.clanId, clanId),
         isNull(listItems.deletedAt),
         eq(listItems.checked, true),
         isNotNull(listItems.checkedAt),
@@ -160,9 +180,18 @@ export async function deleteCheckedItemsOlderThan(db: DbClient, minutes: number)
 
 // Hourly job entry: no-op unless the admin turned on the setting, then cleans
 // everything past the configured threshold (default 1 hour = 60 minutes).
-export async function autoDeleteCheckedItems(db: DbClient): Promise<number> {
-  if ((await getSetting(db, "lists_autodelete_enabled")) !== "1") return 0;
-  const minutes = Number(await getSetting(db, "lists_autodelete_minutes"));
-  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
-  return deleteCheckedItemsOlderThan(db, minutes);
+// Without a clan it walks every tenant, so the background job stays global.
+export async function autoDeleteCheckedItems(db: DbClient, clanId?: number): Promise<number> {
+  const clanIds =
+    clanId === undefined
+      ? (await db.select({ id: clans.id }).from(clans).all()).map((r) => r.id)
+      : [clanId];
+  let total = 0;
+  for (const id of clanIds) {
+    if ((await getSetting(db, "lists_autodelete_enabled", id)) !== "1") continue;
+    const minutes = Number(await getSetting(db, "lists_autodelete_minutes", id));
+    if (!Number.isFinite(minutes) || minutes <= 0) continue;
+    total += await deleteCheckedItemsOlderThan(db, minutes, id);
+  }
+  return total;
 }

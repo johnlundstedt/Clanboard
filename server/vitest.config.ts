@@ -11,6 +11,7 @@ export default defineConfig({
     // race). It's an infra quirk, not a parity divergence; retrying a failed
     // test is safe because each attempt starts from a reset() database.
     retry: 3,
+    hookTimeout: 30000,
     testTimeout: 30000,
   },
 });
