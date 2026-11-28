@@ -136,6 +136,38 @@ export const auditEntries = sqliteTable(
   (t) => [index("idx_audit_entries_clan").on(t.clanId)]
 );
 
+export const moderationTerms = sqliteTable(
+  "moderation_terms",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    scope: text("scope").notNull(),
+    clanId: integer("clan_id").notNull().default(0),
+    kind: text("kind").notNull(),
+    term: text("term").notNull(),
+    normalizedTerm: text("normalized_term").notNull(),
+    category: text("category"),
+    createdByType: text("created_by_type").notNull(),
+    createdById: integer("created_by_id").notNull(),
+    updatedByType: text("updated_by_type").notNull(),
+    updatedById: integer("updated_by_id").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at")
+      .notNull()
+      .default(sql`(datetime('now'))`),
+  },
+  (t) => [
+    uniqueIndex("idx_moderation_terms_scope_clan_kind_term").on(
+      t.scope,
+      t.clanId,
+      t.kind,
+      t.normalizedTerm
+    ),
+    index("idx_moderation_terms_scope_clan").on(t.scope, t.clanId),
+  ]
+);
+
 export const kioskDevices = sqliteTable(
   "kiosk_devices",
   {
@@ -526,6 +558,12 @@ export const calendarCache = sqliteTable(
     endAt: text("end_at"),
     allDay: integer("all_day", { mode: "boolean" }).notNull().default(false),
     color: text("color"),
+    summaryFlagged: integer("summary_flagged", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    locationFlagged: integer("location_flagged", { mode: "boolean" })
+      .notNull()
+      .default(false),
   },
   (t) => [uniqueIndex("idx_calendar_cache_clan_conn_event").on(t.clanId, t.connectionId, t.eventId)]
 );

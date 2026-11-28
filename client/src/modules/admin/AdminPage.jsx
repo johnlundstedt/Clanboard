@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SlidersHorizontal, ListChecks, ShoppingCart, UserCog, Users, Calendar, PartyPopper, History, Monitor } from "lucide-react";
+import { SlidersHorizontal, ListChecks, ShoppingCart, UserCog, Users, Calendar, PartyPopper, History, Monitor, Shield } from "lucide-react";
 import BasicSettingsPanel from "./BasicSettingsPanel.jsx";
 import HolidaysPanel from "./HolidaysPanel.jsx";
 import TasksAdminPanel from "./TasksAdminPanel.jsx";
@@ -9,6 +9,7 @@ import MembersPanel from "./MembersPanel.jsx";
 import AuditPanel from "./AuditPanel.jsx";
 import WallDevicesPanel from "./WallDevicesPanel.jsx";
 import CalendarAdmin from "../calendar/CalendarAdmin.jsx";
+import ModerationPolicyPanel from "./ModerationPolicyPanel.jsx";
 
 const SECTIONS = [
   {
@@ -73,6 +74,13 @@ const SECTIONS = [
     icon: History,
     desc: "Read-only log of sensitive changes in this clan.",
     component: AuditPanel,
+  },
+  {
+    key: "moderation",
+    label: "Language policy",
+    icon: Shield,
+    desc: "Allow terms and extra blocked terms for this clan.",
+    component: ModerationPolicyPanel,
   },
 ];
 

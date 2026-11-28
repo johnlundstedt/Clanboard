@@ -13,6 +13,7 @@ import {
   type RoleWire,
 } from "./members.js";
 import { DEFAULT_HOLIDAY_LOOKAHEAD_DAYS } from "./holidays.js";
+import { assertContentAllowed } from "./moderation.js";
 import { assertAnotherAdminRemains, getClanOwner, syncClanOwnerEmail } from "./ownership.js";
 
 export { getRole, listRoleGrants, roleWithGrants } from "./members.js";
@@ -236,7 +237,11 @@ export async function updateAdminSettings(
   clanId = 1
 ) {
   const { family_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url, holiday_lookahead_days } = body;
-  if (family_name !== undefined) await setSetting(db, "family_name", String(family_name), clanId);
+  if (family_name !== undefined) {
+    const value = String(family_name);
+    await assertContentAllowed(db, clanId, value, "family_name");
+    await setSetting(db, "family_name", value, clanId);
+  }
   if (latitude !== undefined) await setSetting(db, "latitude", latitude === "" || latitude == null ? null : String(latitude), clanId);
   if (longitude !== undefined) await setSetting(db, "longitude", longitude === "" || longitude == null ? null : String(longitude), clanId);
   if (weather_location !== undefined) await setSetting(db, "weather_location", String(weather_location), clanId);
@@ -298,6 +303,7 @@ export async function createRole(
   clanId = 1
 ) {
   if (!name || !name.trim()) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, name, "name");
   const clash = await db
     .select()
     .from(membersRoles)
@@ -339,6 +345,7 @@ export async function updateRole(
   const { name, modules: modulesBody } = body;
   if (name !== undefined) {
     if (!name.trim()) throw badRequest("name is required");
+    await assertContentAllowed(db, clanId, name, "name");
     const clash = await db
       .select()
       .from(membersRoles)
@@ -485,6 +492,7 @@ async function insertMember(
 ) {
   const { name, password } = body;
   if (!name || !name.trim()) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, name, "name");
   const email = await loginEmailFor(db, body, null);
   if (body.role_id) {
     const role = await getRole(db, Number(body.role_id), clanId);
@@ -539,6 +547,8 @@ export async function updateMember(db: DbClient, id: number, body: MemberBody, c
   const where = and(eq(users.id, id), eq(users.clanId, clanId));
   const existing = await db.select().from(users).where(where).get();
   if (!existing) throw notFound("Not found");
+  const { name, photo_url, birthday, gender, role_id, nav_scope, theme, is_admin, password, login_enabled } = body;
+  if (name !== undefined) await assertContentAllowed(db, clanId, name, "name");
   const owner = await getClanOwner(db, clanId);
   if (existing.isAdmin && body.is_admin === false) {
     await assertAnotherAdminRemains(db, clanId, id);
@@ -553,7 +563,6 @@ export async function updateMember(db: DbClient, id: number, body: MemberBody, c
     const role = await getRole(db, Number(body.role_id), clanId);
     if (!role) throw badRequest("Role not found");
   }
-  const { name, photo_url, birthday, gender, role_id, nav_scope, theme, is_admin, password, login_enabled } = body;
   const nextRoleId = role_id !== undefined ? (role_id ? Number(role_id) : null) : existing.roleId;
   const nextIsAdmin = is_admin !== undefined ? !!is_admin : existing.isAdmin;
 

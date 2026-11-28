@@ -51,6 +51,8 @@ async function req(path, options = {}) {
     const message = errorBody?.error || `Request failed (${res.status})`;
     const err = new Error(message);
     if (errorBody?.upgrade_path) err.upgrade_path = errorBody.upgrade_path;
+    if (typeof errorBody?.field === "string") err.field = errorBody.field;
+    if (typeof errorBody?.code === "string") err.code = errorBody.code;
     throw err;
   }
   if (res.status === 204) return null;
@@ -293,3 +295,28 @@ export const updateTaskCategory = (id, c) =>
   req(`/tasks/categories/${id}`, { method: "PATCH", body: JSON.stringify(c) });
 export const deleteTaskCategory = (id) =>
   req(`/tasks/categories/${id}`, { method: "DELETE" });
+
+export const checkContent = (field, value) =>
+  req("/moderation/check", {
+    method: "POST",
+    body: JSON.stringify({ field, value }),
+  });
+export const checkPublicContent = (field, value) =>
+  req("/moderation-public/check", {
+    method: "POST",
+    body: JSON.stringify({ field, value }),
+  });
+export const getClanModerationPolicy = () => req("/moderation-policy/policy");
+export const addClanAllowTerm = (term) =>
+  req("/moderation-policy/policy/allow", { method: "POST", body: JSON.stringify({ term }) });
+export const removeClanAllowTerm = (id) =>
+  req(`/moderation-policy/policy/allow/${id}`, { method: "DELETE" });
+export const addClanBlockTerm = (term) =>
+  req("/moderation-policy/policy/block", { method: "POST", body: JSON.stringify({ term }) });
+export const removeClanBlockTerm = (id) =>
+  req(`/moderation-policy/policy/block/${id}`, { method: "DELETE" });
+export const getGlobalModerationTerms = () => req("/operator/moderation/terms");
+export const addGlobalModerationTerm = (term) =>
+  req("/operator/moderation/terms", { method: "POST", body: JSON.stringify({ term }) });
+export const removeGlobalModerationTerm = (id) =>
+  req(`/operator/moderation/terms/${id}`, { method: "DELETE" });

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   getRoles, getRoleCapabilities, createRole, updateRole, deleteRole,
 } from "../../api.js";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 // Manage named roles and the per-module permissions each role grants. The
 // server enforces these capabilities on every request.
@@ -10,6 +12,7 @@ export default function RolesPanel({ onSaved }) {
   const [capCatalog, setCapCatalog] = useState([]);
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
+  const nameModeration = useModerationField("name");
 
   const refresh = useCallback(async () => {
     const [rs, caps] = await Promise.all([getRoles(), getRoleCapabilities()]);
@@ -31,11 +34,13 @@ export default function RolesPanel({ onSaved }) {
   }
 
   function startNew() {
+    nameModeration.setError("");
     setEditing(blankRole());
     setCreating(true);
   }
 
   function startEdit(role) {
+    nameModeration.setError("");
     setEditing({
       id: role.id,
       name: role.name,
@@ -65,11 +70,16 @@ export default function RolesPanel({ onSaved }) {
         caps: m.caps,
       })),
     };
-    if (creating) await createRole(payload);
-    else await updateRole(editing.id, payload);
-    setEditing(null);
-    onSaved?.();
-    refresh();
+    try {
+      await nameModeration.check(editing.name);
+      if (creating) await createRole(payload);
+      else await updateRole(editing.id, payload);
+      setEditing(null);
+      onSaved?.();
+      refresh();
+    } catch (err) {
+      nameModeration.capture(err);
+    }
   }
 
   async function removeRole(role) {
@@ -114,11 +124,13 @@ export default function RolesPanel({ onSaved }) {
             role={editing}
             capCatalog={capCatalog}
             creating={creating}
-            onChange={setEditing}
             onToggleModule={toggleModule}
             onToggleCap={toggleCap}
             onCancel={cancel}
             onSave={save}
+            nameError={nameModeration.error}
+            onNameChange={(value) => { nameModeration.setError(""); setEditing((e) => ({ ...e, name: value })); }}
+            onNameBlur={() => nameModeration.check(editing.name).catch(() => {})}
           />
         </div>
       )}
@@ -144,7 +156,7 @@ export default function RolesPanel({ onSaved }) {
   );
 }
 
-function RoleEditor({ role, capCatalog, creating, onChange, onToggleModule, onToggleCap, onCancel, onSave }) {
+function RoleEditor({ role, capCatalog, creating, onToggleModule, onToggleCap, onCancel, onSave, nameError, onNameChange, onNameBlur }) {
   return (
     <div style={{ display: "grid", gap: "0.8rem" }}>
       <div className="row">
@@ -152,10 +164,12 @@ function RoleEditor({ role, capCatalog, creating, onChange, onToggleModule, onTo
         <input
           className="grow"
           value={role.name}
-          onChange={(e) => onChange({ ...role, name: e.target.value })}
+          onChange={(e) => onNameChange(e.target.value)}
+          onBlur={onNameBlur}
           placeholder="Role name (e.g. Older Kids)"
         />
       </div>
+      <FieldError message={nameError} />
 
       {capCatalog.map((mod) => {
         const grant = role.modules.find((m) => m.name === mod.name);

@@ -12,6 +12,7 @@ import type { DbClient } from "./db.js";
 import { badRequest, forbidden, HttpError, notFound } from "./errors.js";
 import { hashToken, isExpired, randomToken } from "./tokens.js";
 import { clans, invitations, users } from "../schema.js";
+import { assertContentAllowed } from "./moderation.js";
 
 type BatchClient = DbClient & {
   batch: (queries: unknown[]) => Promise<unknown[]>;
@@ -194,6 +195,7 @@ export async function acceptInvite(
   if (invite.clanId !== clan.id) throw forbidden("Invitation is not valid for this clan");
 
   const name = normalizeName(input.name);
+  await assertContentAllowed(db, invite.clanId, name, "name");
   const passwordInput = typeof input.password === "string" ? input.password : undefined;
   const passwordError = validateNewPassword(passwordInput);
   if (passwordError) throw badRequest(passwordError);

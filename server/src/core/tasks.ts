@@ -5,6 +5,7 @@ import { clans, taskAssignees, taskCategories, taskOccurrences, tasks, users } f
 import { badRequest, forbidden, notFound } from "./errors.js";
 import { hasCap, canAssign, type LoggedInUser } from "./caps.js";
 import { autoAssignIcon } from "../modules/tasks/icon-catalog.js";
+import { assertContentAllowed } from "./moderation.js";
 import {
   addDays,
   isDailyCadence,
@@ -617,6 +618,7 @@ export async function createCategory(
 ): Promise<CategoryWire> {
   const { name, color } = input;
   if (!name || !name.trim()) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, name, "name");
   const existing = await db
     .select({ id: taskCategories.id })
     .from(taskCategories)
@@ -654,6 +656,7 @@ export async function updateCategory(
   if (!existing) throw notFound("Not found");
 
   const { name, color, is_default } = input;
+  if (name !== undefined) await assertContentAllowed(db, clanId, name, "name");
   const where = and(eq(taskCategories.clanId, clanId), eq(taskCategories.id, id));
   await db
     .update(taskCategories)
@@ -710,6 +713,7 @@ export interface TaskInput {
 // requires the `create_unassigned` capability; assigning it needs assign caps.
 export async function quickAddTask(db: DbClient, user: LoggedInUser, body: TaskInput, clanId = 1) {
   if (!body.name || !body.name.trim()) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, body.name, "name");
   const ids = normalizeUserIds(body.assigned_ids);
   if (ids.length === 0 && !(await hasCap(db, user, "tasks", "create_unassigned"))) {
     throw forbidden("Your role doesn't allow creating unassigned tasks.");
@@ -733,6 +737,8 @@ export async function quickAddTask(db: DbClient, user: LoggedInUser, body: TaskI
 // Full create, for the detailed task form.
 export async function createTask(db: DbClient, user: LoggedInUser, body: TaskInput, clanId = 1) {
   if (!body.name || !body.name.trim()) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, body.name, "name");
+  await assertContentAllowed(db, clanId, body.description, "description");
 
   const targetIds = normalizeUserIds(body.assigned_ids !== undefined ? body.assigned_ids : body.assigned_to);
   await assertCanAssign(db, user, targetIds, clanId);
@@ -1149,6 +1155,10 @@ export async function updateTask(
 ) {
   if (!(await hasCap(db, user, "tasks", "edit"))) throw forbidden("Your role doesn't allow this action.");
   const task = await getTaskOr404(db, id, clanId);
+  if (body.name !== undefined) await assertContentAllowed(db, clanId, body.name, "name");
+  if (body.description !== undefined) {
+    await assertContentAllowed(db, clanId, body.description, "description");
+  }
 
   if (body.assigned_ids !== undefined || body.assigned_to !== undefined) {
     const targetIds = normalizeUserIds(body.assigned_ids !== undefined ? body.assigned_ids : body.assigned_to);

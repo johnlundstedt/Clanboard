@@ -3,6 +3,8 @@ import {
   getAdminSettings, setAdminSettings,
   getTaskCategories, createTaskCategory, updateTaskCategory, deleteTaskCategory,
 } from "../../api.js";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 // Admin panel for the Tasks module: categories and the category default.
 export default function TasksAdminPanel({ onSaved }) {
@@ -11,6 +13,8 @@ export default function TasksAdminPanel({ onSaved }) {
   const [categories, setCategories] = useState([]);
   const [newCategory, setNewCategory] = useState("");
   const [editingCategory, setEditingCategory] = useState(null);
+  const newCategoryModeration = useModerationField("name");
+  const editCategoryModeration = useModerationField("name");
 
   const refresh = useCallback(async () => {
     const [s, cats] = await Promise.all([
@@ -31,17 +35,27 @@ export default function TasksAdminPanel({ onSaved }) {
   async function addCategory() {
     const name = newCategory.trim();
     if (!name) return;
-    await createTaskCategory({ name });
-    setNewCategory("");
-    onSaved?.();
-    refresh();
+    try {
+      await newCategoryModeration.check(name);
+      await createTaskCategory({ name });
+      setNewCategory("");
+      onSaved?.();
+      refresh();
+    } catch (err) {
+      newCategoryModeration.capture(err);
+    }
   }
 
   async function saveCategory(cat) {
-    await updateTaskCategory(cat.id, cat);
-    setEditingCategory(null);
-    onSaved?.();
-    refresh();
+    try {
+      await editCategoryModeration.check(cat.name);
+      await updateTaskCategory(cat.id, cat);
+      setEditingCategory(null);
+      onSaved?.();
+      refresh();
+    } catch (err) {
+      editCategoryModeration.capture(err);
+    }
   }
 
   async function setDefaultCategory(cat) {
@@ -79,37 +93,41 @@ export default function TasksAdminPanel({ onSaved }) {
         </div>
         <div style={{ display: "grid", gap: "0.4rem" }} className="small">
           {categories.map((cat) => (
-            <div key={cat.id} className="row" style={{ justifyContent: "space-between" }}>
-              {editingCategory?.id === cat.id ? (
-                <input
-                  className="grow"
-                  value={editingCategory.name}
-                  onChange={(e) => setEditingCategory((c) => ({ ...c, name: e.target.value }))}
-                />
-              ) : (
-                <div className="row grow">
-                  <strong>{cat.name}</strong>
-                  {cat.is_default ? <span className="badge green">default</span> : null}
-                </div>
-              )}
-              <span className="row">
+            <div key={cat.id}>
+              <div className="row" style={{ justifyContent: "space-between" }}>
                 {editingCategory?.id === cat.id ? (
-                  <>
-                    <button className="primary small" onClick={() => saveCategory(editingCategory)}>Save</button>
-                    <button className="small" onClick={() => setEditingCategory(null)}>Cancel</button>
-                  </>
+                  <input
+                    className="grow"
+                    value={editingCategory.name}
+                    onChange={(e) => { editCategoryModeration.setError(""); setEditingCategory((c) => ({ ...c, name: e.target.value })); }}
+                    onBlur={() => editCategoryModeration.check(editingCategory.name).catch(() => {})}
+                  />
                 ) : (
-                  <>
-                    {!cat.is_default && (
-                      <button className="small" onClick={() => setDefaultCategory(cat)} title="Make default">
-                        ★ Make default
-                      </button>
-                    )}
-                    <button className="small" onClick={() => setEditingCategory(cat)}>Edit</button>
-                    <button className="small danger" onClick={() => removeCategory(cat)}>✕</button>
-                  </>
+                  <div className="row grow">
+                    <strong>{cat.name}</strong>
+                    {cat.is_default ? <span className="badge green">default</span> : null}
+                  </div>
                 )}
-              </span>
+                <span className="row">
+                  {editingCategory?.id === cat.id ? (
+                    <>
+                      <button className="primary small" onClick={() => saveCategory(editingCategory)}>Save</button>
+                      <button className="small" onClick={() => setEditingCategory(null)}>Cancel</button>
+                    </>
+                  ) : (
+                    <>
+                      {!cat.is_default && (
+                        <button className="small" onClick={() => setDefaultCategory(cat)} title="Make default">
+                          ★ Make default
+                        </button>
+                      )}
+                      <button className="small" onClick={() => { editCategoryModeration.setError(""); setEditingCategory(cat); }}>Edit</button>
+                      <button className="small danger" onClick={() => removeCategory(cat)}>✕</button>
+                    </>
+                  )}
+                </span>
+              </div>
+              {editingCategory?.id === cat.id && <FieldError message={editCategoryModeration.error} />}
             </div>
           ))}
           {categories.length === 0 && <div className="muted">No categories yet.</div>}
@@ -118,12 +136,14 @@ export default function TasksAdminPanel({ onSaved }) {
           <input
             className="grow"
             value={newCategory}
-            onChange={(e) => setNewCategory(e.target.value)}
+            onChange={(e) => { setNewCategory(e.target.value); newCategoryModeration.setError(""); }}
+            onBlur={() => newCategoryModeration.check(newCategory).catch(() => {})}
             onKeyDown={(e) => e.key === "Enter" && addCategory()}
             placeholder="Add a category…"
           />
           <button onClick={addCategory}>Add</button>
         </div>
+        <FieldError message={newCategoryModeration.error} />
       </div>
     </div>
   );

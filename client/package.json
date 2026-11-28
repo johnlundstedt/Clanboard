@@ -5,10 +5,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "npm run test:routes && npm run test:api && npm run test:status",
+    "test": "npm run test:routes && npm run test:api && npm run test:status && npm run test:moderation",
     "test:routes": "node scripts/check-routes.mjs",
     "test:api": "node scripts/check-api-session.mjs",
-    "test:status": "node scripts/check-status.mjs"
+    "test:status": "node scripts/check-status.mjs",
+    "test:moderation": "node scripts/check-moderation.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.48.0",

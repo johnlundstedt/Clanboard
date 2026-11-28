@@ -44,6 +44,7 @@ import { getContainerDb, initContainerDb } from "./core/container-db.js";
 import { hashPassword, memberEnabledModules, publicUser } from "./core/auth.js";
 import { initEmailConfig } from "./core/email.js";
 import { initCalendarConfig } from "./core/calendar.js";
+import { configureModeration, moderationEnabledFromEnv } from "./core/moderation.js";
 import { users } from "./schema.js";
 import {
   registerModule,
@@ -60,6 +61,9 @@ import mealPlanModule from "./modules/mealplan/index.js";
 import calendarModule from "./modules/calendar/index.js";
 import dashboardModule from "./modules/dashboard/index.js";
 import adminModule from "./modules/admin/index.js";
+import moderationModule from "./modules/moderation/index.js";
+import moderationPublicModule from "./modules/moderation-public/index.js";
+import moderationPolicyModule from "./modules/moderation-policy/index.js";
 
 export interface Env {
   CLANBOARD: D1Database;
@@ -83,6 +87,7 @@ export interface Env {
   INSTANCE_OPERATOR_SECRET?: string;
   TRIAL_DAYS?: string;
   DELETION_GRACE_DAYS?: string;
+  MODERATION_ENABLED?: string;
   QUOTA_MEMBERS?: string;
   QUOTA_CALENDARS?: string;
   QUOTA_UPLOAD_BYTES?: string;
@@ -203,6 +208,7 @@ async function ensureApp(env: Env): Promise<void> {
   if (ready) return ready;
   const boot = (async () => {
     initConfig(env);
+    configureModeration({ enabled: moderationEnabledFromEnv(env.MODERATION_ENABLED) });
 
     // Apply the drizzle SQL to D1 the same way the suite and the container do:
     // one statement at a time, idempotently (D1 persists between cold starts,
@@ -235,6 +241,9 @@ async function ensureApp(env: Env): Promise<void> {
     registerModule(calendarModule);
     registerModule(dashboardModule);
     registerModule(adminModule);
+    registerModule(moderationModule);
+    registerModule(moderationPublicModule);
+    registerModule(moderationPolicyModule);
 
     await initModules(db, migratable);
     await ensureOperatorBootstrap(db);
@@ -312,7 +321,7 @@ async function ensureApp(env: Env): Promise<void> {
 
     mountModules(ctx, {
       authenticated: security.authenticated,
-      guards: { admin: security.requireAdmin },
+      guards: { admin: security.requireAdmin, "moderation-policy": security.requireAdmin },
     });
 
     app = ctx;

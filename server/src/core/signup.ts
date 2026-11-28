@@ -7,6 +7,7 @@ import { badRequest, HttpError, notFound } from "./errors.js";
 import { getPricingConfig } from "./pricing.js";
 import { hashToken, isExpired, randomToken } from "./tokens.js";
 import { billingIdentities, clans, users } from "../schema.js";
+import { assertContentAllowed } from "./moderation.js";
 
 export interface SignupInput {
   clan_name?: unknown;
@@ -50,13 +51,15 @@ export function normalizeBillingEmail(value: unknown): string {
   return email;
 }
 
-function validateSignup(db: DbClient, body: SignupInput) {
+async function validateSignup(db: DbClient, body: SignupInput) {
   if (typeof body.clan_name !== "string" || !body.clan_name.trim()) {
     throw badRequest("Clan name is required");
   }
   if (typeof body.admin_name !== "string" || !body.admin_name.trim()) {
     throw badRequest("Admin name is required");
   }
+  await assertContentAllowed(db, 0, body.clan_name, "clan_name");
+  await assertContentAllowed(db, 0, body.admin_name, "admin_name");
   const passwordError = validateNewPassword(
     typeof body.password === "string" ? body.password : undefined
   );
@@ -209,7 +212,7 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
 }
 
 export async function signupClan(db: DbClient, body: SignupInput): Promise<SignupResult> {
-  const validated = validateSignup(db, body);
+  const validated = await validateSignup(db, body);
   const slug = await assertSlugAvailable(db, validated.slug);
   await assertTrialEligible(db, validated.email);
   const pricing = await getPricingConfig(db);

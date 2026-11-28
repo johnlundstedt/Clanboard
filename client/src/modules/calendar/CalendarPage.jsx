@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getCalendarEvents } from "../../api.js";
 import { usePolling } from "../../realtime.js";
+import { maskModeratedText } from "../../moderation.js";
 
 const VIEWS = [
   ["day", "Day"],
@@ -126,7 +127,7 @@ export default function CalendarPage() {
   const renderEvent = (e) => (
     <div key={e.id} className="cal-evt" style={{ borderLeft: `4px solid ${e.color || "var(--accent)"}` }}>
       {!e.all_day && e.start_at && <span className="small">{eventTime(e)} </span>}
-      {e.summary}
+      {maskModeratedText(e.summary, e.summary_flagged)}
     </div>
   );
 
@@ -230,16 +231,20 @@ export default function CalendarPage() {
                   </strong>
                   <span className="small muted">{d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
                 </div>
-                {dayEvents.map((e) => (
-                  <div key={e.id} className="cal-sched-evt">
-                    <span className="dot" style={{ background: e.color || "var(--accent)" }} />
-                    <span className="time">{e.all_day ? "All-day" : eventTime(e)}</span>
-                    <span className="grow">
-                      {e.summary}
-                      {e.location && <span className="small muted"> · {e.location}</span>}
-                    </span>
-                  </div>
-                ))}
+                {dayEvents.map((e) => {
+                  const summary = maskModeratedText(e.summary, e.summary_flagged);
+                  const location = maskModeratedText(e.location, e.location_flagged);
+                  return (
+                    <div key={e.id} className="cal-sched-evt">
+                      <span className="dot" style={{ background: e.color || "var(--accent)" }} />
+                      <span className="time">{e.all_day ? "All-day" : eventTime(e)}</span>
+                      <span className="grow">
+                        {summary}
+                        {location && <span className="small muted"> · {location}</span>}
+                      </span>
+                    </div>
+                  );
+                })}
                 {dayEvents.length === 0 && <span className="small muted">No events.</span>}
               </div>
             );

@@ -5,6 +5,9 @@ import { TaskIcon } from "../../components/IconPicker.jsx";
 import { HolidayIcon } from "../../components/HolidayIcons.jsx";
 import { getDashboard, quickAddTask, completeTask, uncompleteTask } from "../../api.js";
 import { usePolling } from "../../realtime.js";
+import FieldError from "../../components/FieldError.jsx";
+import { maskModeratedText } from "../../moderation.js";
+import { useModerationField } from "../../useModeration.js";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MEAL_SLOTS = [
@@ -58,13 +61,15 @@ function groupByDay(events) {
 // time comes from the server-stamped local_time; the raw slice is only a
 // fallback for an older payload.
 function EventRow({ e }) {
+  const summary = maskModeratedText(e.summary, e.summary_flagged);
+  const location = maskModeratedText(e.location, e.location_flagged);
   return (
     <div className="cal-sched-evt">
       <span className="dot" style={{ background: e.color || "var(--accent)" }} />
       <span className="time">{e.all_day ? "All-day" : e.local_time || (e.start_at || "").slice(11, 16)}</span>
       <span className="grow">
-        {e.summary}
-        {e.location && <span className="small muted"> · {e.location}</span>}
+        {summary}
+        {location && <span className="small muted"> · {location}</span>}
       </span>
     </div>
   );
@@ -90,6 +95,7 @@ function formatTemp(day, kind) {
 export default function DashboardPage({ user, memberId, member, onOpenMemberTasks, onOpenTask }) {
   const [data, setData] = useState(null);
   const [quick, setQuick] = useState("");
+  const quickModeration = useModerationField("name");
 
   const adult = !!user?.is_admin;
   const caps = user?.caps?.tasks || {};
@@ -127,9 +133,14 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
 
   async function handleQuickAdd() {
     if (!quick.trim()) return;
-    await quickAddTask(quick, memberId ? [memberId] : undefined);
-    setQuick("");
-    refresh();
+    try {
+      await quickModeration.check(quick);
+      await quickAddTask(quick, memberId ? [memberId] : undefined);
+      setQuick("");
+      refresh();
+    } catch (err) {
+      quickModeration.capture(err);
+    }
   }
 
   async function toggleTask(task) {
@@ -261,7 +272,8 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
             <input
               className="grow"
               value={quick}
-              onChange={(e) => setQuick(e.target.value)}
+              onChange={(e) => { setQuick(e.target.value); quickModeration.setError(""); }}
+              onBlur={() => quickModeration.check(quick).catch(() => {})}
               onKeyDown={(e) => e.key === "Enter" && handleQuickAdd()}
               placeholder="Quick add a task… (e.g. Take out the trash)"
             />
@@ -269,6 +281,7 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
               Add
             </button>
           </div>
+          <FieldError message={quickModeration.error} />
         </div>
       )}
 

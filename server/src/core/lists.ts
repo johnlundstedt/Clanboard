@@ -3,6 +3,7 @@ import type { DbClient } from "./db.js";
 import { getSetting } from "./db.js";
 import { clans, listItems, lists } from "../schema.js";
 import { badRequest, notFound } from "./errors.js";
+import { assertContentAllowed } from "./moderation.js";
 
 interface ListItemWire {
   id: number;
@@ -63,6 +64,7 @@ export async function listLists(db: DbClient, clanId = 1) {
 
 export async function createList(db: DbClient, name: string | undefined, clanId = 1) {
   if (!name || !name.trim()) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, name, "name");
   const [row] = await db.insert(lists).values({ clanId, name: name.trim() }).returning().all();
   const out = mapListRow(row);
   out.items = [];
@@ -77,6 +79,7 @@ export async function deleteList(db: DbClient, listId: number, clanId = 1) {
 
 export async function addItem(db: DbClient, listId: number, text: string | undefined, clanId = 1) {
   if (!text || !text.trim()) throw badRequest("text is required");
+  await assertContentAllowed(db, clanId, text, "text");
   const list = await db
     .select({ id: lists.id })
     .from(lists)
@@ -118,6 +121,7 @@ export async function updateItem(
   clanId = 1
 ) {
   if (!text || !text.trim()) throw badRequest("text is required");
+  await assertContentAllowed(db, clanId, text, "text");
   const where = and(eq(listItems.id, itemId), eq(listItems.clanId, clanId));
   const existing = await db.select({ id: listItems.id }).from(listItems).where(where).get();
   if (!existing) throw notFound("item not found");

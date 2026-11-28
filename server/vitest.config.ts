@@ -1,6 +1,21 @@
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  plugins: [
+    {
+      name: "resolve-ts-source-from-js-imports",
+      enforce: "pre",
+      resolveId(source, importer) {
+        if (!importer || !source.startsWith(".") || !source.endsWith(".js")) return null;
+        const jsPath = resolve(dirname(importer), source);
+        if (existsSync(jsPath)) return null;
+        const tsPath = jsPath.slice(0, -3) + ".ts";
+        return existsSync(tsPath) ? tsPath : null;
+      },
+    },
+  ],
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",

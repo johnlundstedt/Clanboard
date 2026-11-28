@@ -395,6 +395,8 @@ export async function respond(
       const upgradePath = (err as unknown as { upgrade_path?: unknown }).upgrade_path;
       const retryAfter = (err as unknown as { retryAfterSeconds?: unknown }).retryAfterSeconds;
       const impersonationExpired = (err as unknown as { impersonationExpired?: unknown }).impersonationExpired;
+      const field = (err as unknown as { field?: unknown }).field;
+      const code = (err as unknown as { code?: unknown }).code;
       if (typeof retryAfter === "number") c.header("Retry-After", String(retryAfter));
       return c.json(
         {
@@ -402,6 +404,8 @@ export async function respond(
           ...(typeof upgradePath === "string" ? { upgrade_path: upgradePath } : {}),
           ...(typeof retryAfter === "number" ? { retry_after_seconds: retryAfter } : {}),
           ...(impersonationExpired ? { impersonation_expired: true } : {}),
+          ...(typeof field === "string" ? { field } : {}),
+          ...(typeof code === "string" ? { code } : {}),
         },
         status as ContentfulStatusCode
       );

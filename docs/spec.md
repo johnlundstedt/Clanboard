@@ -69,6 +69,17 @@ A general-purpose task system, not just simple chore checkboxes:
 - Review clan-scoped audit and change history
 - Restricted to clan admins — not exposed to member or kiosk logins
 
+## Content Moderation
+- Server-authoritative checks apply to new clan-visible text writes: family/admin/member names, roles, tasks, lists, meals, holidays, signup/invite names, and calendar connection labels
+- Evasion handling is conservative: Unicode/case/spacing normalization, limited leetspeak, repeated-character collapsing, whole-term/phrase matching, and a text-length cap
+- Policy precedence is built-in and operator-global blocks, plus clan extra blocks, with clan allow terms overriding blocks for that clan only
+- Rejections show a generic family-friendly-language message with a stable field/code descriptor; raw values and matched terms are never echoed to the browser or logs
+- Configuration is `MODERATION_ENABLED` on both Node and Worker deployments; default is enabled, and `0`, `false`, `no`, `off`, or `disabled` disables enforcement without changing stored content or policy terms
+- Policy application is forward-only: existing rows are not scanned or rewritten, and disabling/re-enabling enforcement does not mutate stored content
+- False positives are handled by clan admins adding allow terms or instance operators managing global terms; every policy change is audited with actor, scope, and old/new values
+- External calendar titles and locations are evaluated during sync and stored as separate flags while raw values remain unchanged; flagged text is masked in calendar and dashboard renderers, and allowlisting refreshes flags without a manual resync
+- Credentials, API keys, password-reset values, and private operator support notes are excluded from moderation
+
 ## Modularity Requirement
 This is a first-class architectural constraint, not just a feature:
 - Each functional area (Calendar, Tasks, Lists, Meal Plan, Dashboard/Weather, and future modules) should be built as a **self-contained module** with a consistent interface (e.g., a defined way to register its UI, its data schema, and any background sync jobs)

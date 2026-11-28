@@ -1,7 +1,8 @@
 import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
-import { calendarCache, calendarConnections } from "../schema.js";
+import { calendarCache, calendarConnections, clans } from "../schema.js";
 import { badRequest, notFound } from "./errors.js";
+import { assertContentAllowed, evaluateContent } from "./moderation.js";
 import { localDayStr, localTimeStr } from "../modules/tasks/recurrence.js";
 
 export interface ConnectionWire {
@@ -119,6 +120,9 @@ export async function createConnection(db: DbClient, body: Record<string, unknow
   const { provider, label, calendar_id, api_key, color } = body;
   const parsed = parseCalendarId(calendar_id);
   if (!parsed) throw badRequest("Enter a Google Calendar ID or a calendar share link.");
+  if (label !== undefined && label !== null) {
+    await assertContentAllowed(db, clanId, label, "label");
+  }
   const [conn] = await db
     .insert(calendarConnections)
     .values({
@@ -147,6 +151,9 @@ export async function updateConnection(
     .get();
   if (!existing) throw notFound("Not found");
   const { label, calendar_id, api_key, color, enabled } = body;
+  if (label !== undefined && label !== null) {
+    await assertContentAllowed(db, clanId, label, "label");
+  }
 
   let parsedId: string | null = null;
   if (calendar_id !== undefined) {
@@ -193,6 +200,8 @@ interface EventWire {
   end_at: string | null;
   all_day: 0 | 1;
   color: string | null;
+  summary_flagged: boolean;
+  location_flagged: boolean;
   calendar_label: string | null;
   // The viewer's own frame for a timed event, which starts out as a UTC instant
   // from Google (`dateTime`). Slicing that gives the UTC day and the UTC clock
@@ -221,6 +230,8 @@ export async function getEvents(
       endAt: calendarCache.endAt,
       allDay: calendarCache.allDay,
       color: calendarCache.color,
+      summaryFlagged: calendarCache.summaryFlagged,
+      locationFlagged: calendarCache.locationFlagged,
       calendarLabel: calendarConnections.label,
     })
     .from(calendarCache)
@@ -252,6 +263,8 @@ export async function getEvents(
     end_at: r.endAt,
     all_day: r.allDay ? 1 : 0,
     color: r.color,
+    summary_flagged: !!r.summaryFlagged,
+    location_flagged: !!r.locationFlagged,
     calendar_label: r.calendarLabel,
     // All-day events are stored as a plain "YYYY-MM-DDTHH:MM:SS" local date, so
     // converting them would shift the day; only timed events need it.
@@ -319,6 +332,47 @@ function normalizeEnd(item: GcalItem): string | null {
   return item.end?.dateTime || item.end?.date || null;
 }
 
+async function moderationFlag(db: DbClient, clanId: number, value: string | null): Promise<boolean> {
+  if (!value) return false;
+  const result = await evaluateContent(db, clanId, value, "calendar_event");
+  return !result.allowed;
+}
+
+export async function refreshCalendarModerationFlags(
+  db: DbClient,
+  clanId: number
+): Promise<number> {
+  const rows = await db
+    .select()
+    .from(calendarCache)
+    .where(eq(calendarCache.clanId, clanId))
+    .all();
+  let updated = 0;
+  for (const row of rows) {
+    const summaryFlagged = await moderationFlag(db, clanId, row.summary);
+    const locationFlagged = await moderationFlag(db, clanId, row.location);
+    if (summaryFlagged === !!row.summaryFlagged && locationFlagged === !!row.locationFlagged) {
+      continue;
+    }
+    await db
+      .update(calendarCache)
+      .set({ summaryFlagged, locationFlagged })
+      .where(eq(calendarCache.id, row.id))
+      .run();
+    updated += 1;
+  }
+  return updated;
+}
+
+export async function refreshAllCalendarModerationFlags(db: DbClient): Promise<number[]> {
+  const rows = await db.select({ id: clans.id }).from(clans).all();
+  const clanIds = rows.map((row) => row.id);
+  for (const clanId of clanIds) {
+    await refreshCalendarModerationFlags(db, clanId);
+  }
+  return clanIds;
+}
+
 // Sync one connection into the cache. Returns summary counts; callers broadcast
 // the realtime event on success (the framework-owned part stays in adapters).
 export async function syncConnection(db: DbClient, conn: ConnectionWire) {
@@ -349,19 +403,25 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
     if (!item?.id) continue;
     if (!isAllDay(item) && !item.start?.dateTime) continue;
     seen.add(item.id);
+    const summary = item.summary || "(untitled)";
+    const location = item.location || null;
+    const summaryFlagged = await moderationFlag(db, clanId, summary);
+    const locationFlagged = await moderationFlag(db, clanId, location);
     await db
       .insert(calendarCache)
       .values({
         clanId,
         connectionId: conn.id,
         eventId: item.id,
-        summary: item.summary || "(untitled)",
-        location: item.location || null,
+        summary,
+        location,
         description: item.description || null,
         startAt: normalizeStart(item),
         endAt: normalizeEnd(item),
         allDay: isAllDay(item),
         color: item.colorId || conn.color || null,
+        summaryFlagged,
+        locationFlagged,
       })
       .onConflictDoUpdate({
         target: [calendarCache.clanId, calendarCache.connectionId, calendarCache.eventId],
@@ -373,6 +433,8 @@ export async function syncConnection(db: DbClient, conn: ConnectionWire) {
           endAt: sql`excluded.end_at`,
           allDay: sql`excluded.all_day`,
           color: sql`excluded.color`,
+          summaryFlagged: sql`excluded.summary_flagged`,
+          locationFlagged: sql`excluded.location_flagged`,
         },
       })
       .run();

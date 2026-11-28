@@ -3,6 +3,7 @@ import { User, Lock, LogOut, Settings } from "lucide-react";
 import modules, { getClientModule } from "./modules/index.js";
 import {
   acceptInvite,
+  checkPublicContent,
   endImpersonation,
   forgotPassword,
   getMe,
@@ -32,6 +33,10 @@ import ProfilePage from "./modules/profile/ProfilePage.jsx";
 import BillingScreen from "./modules/billing/BillingScreen.jsx";
 import OperatorClansPanel from "./modules/operator/OperatorClansPanel.jsx";
 import OperatorAuditPanel from "./modules/operator/OperatorAuditPanel.jsx";
+import OperatorModerationPanel from "./modules/operator/OperatorModerationPanel.jsx";
+import FieldError from "./components/FieldError.jsx";
+import { isModerationError } from "./moderation.js";
+import { useModerationField } from "./useModeration.js";
 import { readClanRoute } from "./router.js";
 import { shouldRejectClanRoute } from "./session.js";
 
@@ -601,8 +606,15 @@ function OperatorScreen({ onImpersonated }) {
       <div className="row wrap" style={{ marginBottom: "1rem" }}>
         <button className={section === "clans" ? "primary" : ""} onClick={() => setSection("clans")}>Clans</button>
         <button className={section === "audit" ? "primary" : ""} onClick={() => setSection("audit")}>Audit</button>
+        <button className={section === "terms" ? "primary" : ""} onClick={() => setSection("terms")}>Language terms</button>
       </div>
-      {section === "clans" ? <OperatorClansPanel onImpersonated={onImpersonated} /> : <OperatorAuditPanel />}
+      {section === "clans" ? (
+        <OperatorClansPanel onImpersonated={onImpersonated} />
+      ) : section === "terms" ? (
+        <OperatorModerationPanel />
+      ) : (
+        <OperatorAuditPanel />
+      )}
     </div>
   );
 }
@@ -625,12 +637,16 @@ function SignupScreen({ slug, onDone, onLogin }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const clanNameModeration = useModerationField("clan_name", checkPublicContent);
+  const adminNameModeration = useModerationField("admin_name", checkPublicContent);
 
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
+      await clanNameModeration.check(clanName);
+      await adminNameModeration.check(adminName);
       const result = await signup({
         clan_name: clanName.trim(),
         slug: clanSlug.trim(),
@@ -640,7 +656,9 @@ function SignupScreen({ slug, onDone, onLogin }) {
       });
       await onDone(result.clan.slug);
     } catch (err) {
-      setError(err.message);
+      clanNameModeration.capture(err);
+      adminNameModeration.capture(err);
+      if (!isModerationError(err)) setError(err.message);
     } finally {
       setBusy(false);
     }
@@ -655,10 +673,28 @@ function SignupScreen({ slug, onDone, onLogin }) {
           Verify your billing email after signup to start the 30-day trial.
         </p>
         <div style={{ display: "grid", gap: "0.6rem" }}>
-          <div className="field"><input value={clanName} onChange={(e) => setClanName(e.target.value)} placeholder="Clan name" autoFocus /></div>
+          <div className="field">
+            <input
+              value={clanName}
+              onChange={(e) => { setClanName(e.target.value); clanNameModeration.setError(""); }}
+              onBlur={() => clanNameModeration.check(clanName).catch(() => {})}
+              placeholder="Clan name"
+              autoFocus
+            />
+            <FieldError message={clanNameModeration.error} />
+          </div>
           <div className="field"><input value={clanSlug} onChange={(e) => setClanSlug(e.target.value)} placeholder="clan-url" autoComplete="off" /></div>
           <div className="field"><input type="email" value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)} placeholder="Billing email" autoComplete="email" /></div>
-          <div className="field"><input value={adminName} onChange={(e) => setAdminName(e.target.value)} placeholder="Your name" autoComplete="name" /></div>
+          <div className="field">
+            <input
+              value={adminName}
+              onChange={(e) => { setAdminName(e.target.value); adminNameModeration.setError(""); }}
+              onBlur={() => adminNameModeration.check(adminName).catch(() => {})}
+              placeholder="Your name"
+              autoComplete="name"
+            />
+            <FieldError message={adminNameModeration.error} />
+          </div>
           <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="new-password" />
           {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
           <button className="primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create clan"}</button>
@@ -676,6 +712,7 @@ function InviteScreen({ slug, token, onDone }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const nameModeration = useModerationField("name", checkPublicContent);
 
   async function submit(e) {
     e.preventDefault();
@@ -686,10 +723,12 @@ function InviteScreen({ slug, token, onDone }) {
     setBusy(true);
     setError("");
     try {
+      await nameModeration.check(name);
       const result = await acceptInvite({ token, slug, name: name.trim(), password });
       await onDone(result.clan.slug);
     } catch (err) {
-      setError(err.message);
+      nameModeration.capture(err);
+      if (!isModerationError(err)) setError(err.message);
     } finally {
       setBusy(false);
     }
@@ -704,7 +743,17 @@ function InviteScreen({ slug, token, onDone }) {
           Choose your name and password to accept the invitation.
         </p>
         <div style={{ display: "grid", gap: "0.6rem" }}>
-          <div className="field"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" autoFocus autoComplete="name" /></div>
+          <div className="field">
+            <input
+              value={name}
+              onChange={(e) => { setName(e.target.value); nameModeration.setError(""); }}
+              onBlur={() => nameModeration.check(name).catch(() => {})}
+              placeholder="Your name"
+              autoFocus
+              autoComplete="name"
+            />
+            <FieldError message={nameModeration.error} />
+          </div>
           <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="new-password" />
           {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
           <button className="primary" type="submit" disabled={busy || !token}>{busy ? "Joining…" : "Accept invitation"}</button>

@@ -24,7 +24,7 @@ export function registerModule(mod) {
 export async function initModules(db, raw = db) {
   activeDb = db;
   for (const mod of modules) {
-    await ensureModuleRow(activeDb, mod.name);
+    if (!mod.system) await ensureModuleRow(activeDb, mod.name);
     if (mod.migrate) await mod.migrate(raw);
   }
 }
@@ -46,15 +46,17 @@ export function mountModules(parent, opts = {}) {
       c.set("timezone", c.req.header("x-timezone") || "");
       return next();
     });
-    if (authenticated) sub.use("*", authenticated);
-    sub.use("*", requireWritableClan());
-    sub.use("*", async (c, next) => {
-      const scope = getScope(c);
-      if (!(await isModuleEnabled(getDb(c), mod.name, scope.clanId))) {
-        return c.json({ error: "Module disabled" }, 404);
-      }
-      return next();
-    });
+    if (authenticated && !mod.public) sub.use("*", authenticated);
+    if (!mod.public) sub.use("*", requireWritableClan());
+    if (!mod.system) {
+      sub.use("*", async (c, next) => {
+        const scope = getScope(c);
+        if (!(await isModuleEnabled(getDb(c), mod.name, scope.clanId))) {
+          return c.json({ error: "Module disabled" }, 404);
+        }
+        return next();
+      });
+    }
     if (guard) sub.use("*", guard);
     sub.route("/", mod.app);
     parent.route(`/api/${mod.name}`, sub);
@@ -101,6 +103,7 @@ export function startModuleJobs() {
 export async function listModulesStatus(clanId = 1) {
   const statuses = [];
   for (const m of modules) {
+    if (m.system) continue;
     statuses.push({
       name: m.name,
       navLabel: m.navLabel,

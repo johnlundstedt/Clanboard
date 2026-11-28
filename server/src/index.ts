@@ -11,6 +11,7 @@ import { initContainerDb } from "./core/container-db.js";
 import { memberEnabledModules, publicUser } from "./core/auth.js";
 import { initEmailConfig } from "./core/email.js";
 import { initCalendarConfig } from "./core/calendar.js";
+import { configureModeration, moderationEnabledFromEnv } from "./core/moderation.js";
 import { createFsStorage } from "./core/storage-fs.js";
 import { isPhotoKeyForClan } from "./core/storage.js";
 import { createSecurity, getScope } from "./web/helpers.js";
@@ -33,8 +34,12 @@ import mealPlanModule from "./modules/mealplan/index.js";
 import calendarModule from "./modules/calendar/index.js";
 import dashboardModule from "./modules/dashboard/index.js";
 import adminModule from "./modules/admin/index.js";
+import moderationModule from "./modules/moderation/index.js";
+import moderationPublicModule from "./modules/moderation-public/index.js";
+import moderationPolicyModule from "./modules/moderation-policy/index.js";
 
 initConfig(process.env);
+configureModeration({ enabled: moderationEnabledFromEnv(process.env.MODERATION_ENABLED) });
 
 const cwd = process.cwd();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +70,9 @@ registerModule(mealPlanModule);
 registerModule(calendarModule);
 registerModule(dashboardModule);
 registerModule(adminModule);
+registerModule(moderationModule);
+registerModule(moderationPublicModule);
+registerModule(moderationPolicyModule);
 
 // Portable core seam: build the Drizzle DbClient over the raw better-sqlite3
 // handle and bind it before any security/module handler can read it. `db`
@@ -126,7 +134,10 @@ app.get("/api/changes", security.authenticated, (c) => {
   return c.json(changeLog.snapshot(req, getScope(c).clanId));
 });
 
-mountModules(app, { authenticated: security.authenticated, guards: { admin: security.requireAdmin } });
+mountModules(app, {
+  authenticated: security.authenticated,
+  guards: { admin: security.requireAdmin, "moderation-policy": security.requireAdmin },
+});
 
 // Serve uploaded member photos through the storage adapter (fs here, R2 on
 // the Workers entry). Keys are server-generated, but serve paths are treated

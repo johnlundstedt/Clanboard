@@ -5,6 +5,9 @@ import {
 } from "../../api.js";
 import { IconPicker } from "../../components/IconPicker.jsx";
 import { HolidayIcon, autoAssignHolidayIcon, DEFAULT_HOLIDAY_ICON } from "../../components/HolidayIcons.jsx";
+import FieldError from "../../components/FieldError.jsx";
+import { isModerationError } from "../../moderation.js";
+import { useModerationField } from "../../useModeration.js";
 
 function fmtDate(value) {
   const d = new Date(`${value}T12:00:00`);
@@ -129,18 +132,21 @@ function HolidayForm({ initial, onCancel, onSaved }) {
   const [recurring, setRecurring] = useState(initial ? !!initial.recurring : true);
   const [icon, setIcon] = useState(initial?.icon ?? null);
   const [error, setError] = useState("");
+  const nameModeration = useModerationField("name");
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!name.trim() || !date) return;
     try {
+      await nameModeration.check(name);
       const payload = { name: name.trim(), date, recurring, icon };
       if (initial) await updateHoliday(initial.id, payload);
       else await createHoliday(payload);
       onCancel();
       onSaved();
     } catch (err) {
-      setError(err.message);
+      nameModeration.capture(err);
+      if (!isModerationError(err)) setError(err.message);
     }
   }
 
@@ -159,7 +165,8 @@ function HolidayForm({ initial, onCancel, onSaved }) {
       <div className="row wrap">
         <input
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { setName(e.target.value); nameModeration.setError(""); }}
+          onBlur={() => nameModeration.check(name).catch(() => {})}
           placeholder="Holiday name (e.g. Christmas Day)"
           style={{ flex: 2, minWidth: 200 }}
           required
@@ -172,6 +179,7 @@ function HolidayForm({ initial, onCancel, onSaved }) {
           required
         />
       </div>
+      <FieldError message={nameModeration.error} />
 
       <label className="row small">
         <input type="checkbox" checked={recurring} onChange={(e) => setRecurring(e.target.checked)} />

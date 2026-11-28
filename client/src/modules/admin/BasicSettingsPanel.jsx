@@ -7,6 +7,8 @@ import {
   exportClanData,
 } from "../../api.js";
 import { usePolling } from "../../realtime.js";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 const UNITS = [
   ["metric", "Metric (°C)"],
@@ -24,6 +26,7 @@ export default function BasicSettingsPanel({ onSaved }) {
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [siteUrl, setSiteUrl] = useState("");
   const [exporting, setExporting] = useState(false);
+  const familyNameModeration = useModerationField("family_name");
 
   const refresh = useCallback(async () => {
     const [s, mods] = await Promise.all([getAdminSettings(), getAdminModules()]);
@@ -41,11 +44,14 @@ export default function BasicSettingsPanel({ onSaved }) {
   async function saveSettings() {
     setSaving(true);
     try {
+      await familyNameModeration.check(familyName);
       await setAdminSettings({ family_name: familyName });
       window.dispatchEvent(new Event("fh:modules-changed"));
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       onSaved?.();
+    } catch (err) {
+      familyNameModeration.capture(err);
     } finally {
       setSaving(false);
     }
@@ -112,11 +118,13 @@ export default function BasicSettingsPanel({ onSaved }) {
             <input
               className="grow"
               value={familyName}
-              onChange={(e) => setFamilyName(e.target.value)}
+              onChange={(e) => { setFamilyName(e.target.value); familyNameModeration.setError(""); }}
+              onBlur={() => familyNameModeration.check(familyName).catch(() => {})}
               placeholder="e.g. Lundstedt"
             />
           </label>
         </div>
+        <FieldError message={familyNameModeration.error} />
 
         <div className="small muted" style={{ marginTop: "0.5rem" }}>
           Shown in the top-left corner as <strong>{preview}</strong>.

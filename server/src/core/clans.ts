@@ -2,6 +2,7 @@ import { and, eq, ne } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { badRequest, HttpError } from "./errors.js";
 import { clans } from "../schema.js";
+import { assertContentAllowed } from "./moderation.js";
 
 const RESERVED_SLUGS = new Set([
   "api",
@@ -68,6 +69,7 @@ export async function assertSlugAvailable(
 
 export async function setClanName(db: DbClient, clanId: number, name: unknown): Promise<void> {
   if (typeof name !== "string" || !name.trim()) throw badRequest("Clan name is required");
+  await assertContentAllowed(db, clanId, name, "clan_name");
   await db
     .update(clans)
     .set({ name: name.trim().slice(0, 80), updatedAt: new Date().toISOString() })

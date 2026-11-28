@@ -5,6 +5,7 @@ import { holidays } from "../schema.js";
 import { badRequest, notFound } from "./errors.js";
 import { todayStr } from "../modules/tasks/recurrence.js";
 import { autoAssignHolidayIcon } from "./holiday-icons.js";
+import { assertContentAllowed } from "./moderation.js";
 
 // Holidays are admin-defined calendar dates. A recurring holiday repeats every
 // year on its month/day (the stored year is only the anchor); a one-off holiday
@@ -101,6 +102,7 @@ export async function createHoliday(
 ): Promise<HolidayWire> {
   const name = String(body.name ?? "").trim();
   if (!name) throw badRequest("name is required");
+  await assertContentAllowed(db, clanId, name, "name");
   const date = normalizeDate(body.date);
   const recurring = body.recurring === undefined ? true : !!body.recurring;
   const icon =
@@ -129,6 +131,7 @@ export async function updateHoliday(
   if (!existing) throw notFound("Holiday not found");
   const name = body.name !== undefined ? String(body.name).trim() : existing.name;
   if (!name) throw badRequest("name is required");
+  if (body.name !== undefined) await assertContentAllowed(db, clanId, name, "name");
   const date = body.date !== undefined ? normalizeDate(body.date) : existing.date;
   const recurring = body.recurring !== undefined ? !!body.recurring : existing.recurring;
   // An explicit icon sticks; sending null/blank clears it back to the

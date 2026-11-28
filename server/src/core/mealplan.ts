@@ -2,6 +2,7 @@ import { and, between, eq, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { mealPlan } from "../schema.js";
 import { badRequest } from "./errors.js";
+import { assertContentAllowed } from "./moderation.js";
 
 export const SLOTS = ["breakfast", "lunch", "dinner", "snack"];
 
@@ -56,6 +57,7 @@ export async function setEntry(
   if (!SLOTS.includes(slot)) throw badRequest("invalid meal slot");
 
   const value = (text || "").trim();
+  if (value) await assertContentAllowed(db, clanId, value, "text");
   if (!value) {
     await db
       .delete(mealPlan)

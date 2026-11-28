@@ -860,6 +860,7 @@ input:focus, select:focus, textarea:focus {
 .form-field select,
 .form-field .field { width: 100%; }
 .form-hint { font-size: 0.78rem; color: var(--muted); }
+.field-error { font-size: 0.78rem; color: var(--red); }
 
 /* Identity: the photo sits at the left of the name and birthday fields. */
 .identity-row { display: flex; align-items: flex-start; gap: 0.8rem; }

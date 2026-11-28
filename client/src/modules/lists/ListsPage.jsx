@@ -6,6 +6,8 @@ import {
 import { usePolling } from "../../realtime.js";
 import useWakeLock from "../../useWakeLock.js";
 import { storeLogoUrl } from "./storeLogos.js";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 export default function ListsPage({ user }) {
   const [lists, setLists] = useState([]);
@@ -15,6 +17,9 @@ export default function ListsPage({ user }) {
   const [fullscreenId, setFullscreenId] = useState(null); // list id shown full screen
   const [editingItemId, setEditingItemId] = useState(null); // item id being edited in place
   const [itemMenuFor, setItemMenuFor] = useState(null); // item id with the edit menu open
+  const [moderationListId, setModerationListId] = useState(null);
+  const listNameModeration = useModerationField("name");
+  const itemModeration = useModerationField("text");
 
   const adult = !!user?.is_admin;
   const caps = user?.caps?.lists || {};
@@ -54,9 +59,15 @@ export default function ListsPage({ user }) {
   async function handleAdd(listId) {
     const text = (drafts[listId] || "").trim();
     if (!text) return;
-    await addListItem(listId, text);
-    setDrafts((d) => ({ ...d, [listId]: "" }));
-    refresh();
+    try {
+      setModerationListId(listId);
+      await itemModeration.check(text);
+      await addListItem(listId, text);
+      setDrafts((d) => ({ ...d, [listId]: "" }));
+      refresh();
+    } catch (err) {
+      itemModeration.capture(err);
+    }
   }
 
   async function handleToggle(itemId, checked) {
@@ -98,9 +109,14 @@ export default function ListsPage({ user }) {
 
   async function handleCreateList() {
     if (!newListName.trim()) return;
-    await createList(newListName.trim());
-    setNewListName("");
-    refresh();
+    try {
+      await listNameModeration.check(newListName);
+      await createList(newListName.trim());
+      setNewListName("");
+      refresh();
+    } catch (err) {
+      listNameModeration.capture(err);
+    }
   }
 
   async function handleDeleteList(list) {
@@ -121,12 +137,14 @@ export default function ListsPage({ user }) {
             <input
               className="grow"
               value={newListName}
-              onChange={(e) => setNewListName(e.target.value)}
+              onChange={(e) => { setNewListName(e.target.value); listNameModeration.setError(""); }}
+              onBlur={() => listNameModeration.check(newListName).catch(() => {})}
               onKeyDown={(e) => e.key === "Enter" && handleCreateList()}
               placeholder="New list name…"
             />
             <button className="primary" onClick={handleCreateList}>Create</button>
           </div>
+          <FieldError message={listNameModeration.error} />
         </div>
       )}
 
@@ -143,8 +161,10 @@ export default function ListsPage({ user }) {
             drafts={drafts}
             menuFor={menuFor}
             onMenuChange={setMenuFor}
-            onDraftChange={(listId, text) => setDrafts((d) => ({ ...d, [listId]: text }))}
+            onDraftChange={(listId, text) => { itemModeration.setError(""); setDrafts((d) => ({ ...d, [listId]: text })); }}
             onAdd={handleAdd}
+            addError={moderationListId === list.id ? itemModeration.error : ""}
+            onAddBlur={() => { setModerationListId(list.id); itemModeration.check(drafts[list.id] || "").catch(() => {}); }}
             onToggle={handleToggle}
             onDeleteItem={handleDeleteItem}
             onDeleteList={handleDeleteList}
@@ -169,8 +189,10 @@ export default function ListsPage({ user }) {
           canCompleteItems={canCompleteItems}
           canEditItems={canEditItems}
           draft={drafts[fullscreenList.id] || ""}
-          onDraftChange={(text) => setDrafts((d) => ({ ...d, [fullscreenList.id]: text }))}
+          onDraftChange={(text) => { itemModeration.setError(""); setDrafts((d) => ({ ...d, [fullscreenList.id]: text })); }}
           onAdd={handleAdd}
+          addError={moderationListId === fullscreenList.id ? itemModeration.error : ""}
+          onAddBlur={() => { setModerationListId(fullscreenList.id); itemModeration.check(drafts[fullscreenList.id] || "").catch(() => {}); }}
           onToggle={handleToggle}
           onDeleteItem={handleDeleteItem}
           onClose={() => setFullscreenId(null)}
@@ -190,71 +212,84 @@ export default function ListsPage({ user }) {
 
 function ListItem({ item, canCompleteItems, canEditItems, canRemoveItems, lists, editing, menuOpen, onToggle, onDelete, onStartEdit, onSave, onCancel, onMove, onMenuChange }) {
   const [draft, setDraft] = useState(item.text);
+  const textModeration = useModerationField("text");
 
   useEffect(() => {
     if (editing) setDraft(item.text);
   }, [editing, item.text]);
 
+  async function save() {
+    try {
+      await textModeration.check(draft);
+      await onSave(item, draft);
+    } catch (err) {
+      textModeration.capture(err);
+    }
+  }
+
   if (editing) {
     const otherLists = lists.filter((l) => l.id !== item.list_id);
     return (
-      <div className="row" style={{ padding: "0.2rem 0" }}>
-        <input
-          autoFocus
-          className="grow"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => { if (!menuOpen) onSave(item, draft); }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") onSave(item, draft);
-            else if (e.key === "Escape") onCancel();
-          }}
-        />
-        <span style={{ position: "relative" }}>
-          {(canRemoveItems || otherLists.length > 0) && (
-            <button
-              className="icon-btn"
-              title="Item options"
-              aria-label={`Options for ${item.text}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onMenuChange(menuOpen ? null : item.id)}
-            >
-              <MoreVertical size={20} />
-            </button>
-          )}
-          {menuOpen && (
-            <>
-              <div
-                style={{ position: "fixed", inset: 0, zIndex: 40 }}
-                onClick={() => onMenuChange(null)}
-              />
-              <div className="card list-menu item-menu">
-                {otherLists.length > 0 && (
-                  <>
-                    <div className="small muted" style={{ padding: "0.25rem 0.6rem" }}>
-                      Move to…
-                    </div>
-                    {otherLists.map((l) => (
-                      <button key={l.id} type="button" onClick={() => onMove(item.id, l.id)}>
-                        {l.name}
+      <div>
+        <div className="row" style={{ padding: "0.2rem 0" }}>
+          <input
+            autoFocus
+            className="grow"
+            value={draft}
+            onChange={(e) => { setDraft(e.target.value); textModeration.setError(""); }}
+            onBlur={() => { if (!menuOpen) save(); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") save();
+              else if (e.key === "Escape") onCancel();
+            }}
+          />
+          <span style={{ position: "relative" }}>
+            {(canRemoveItems || otherLists.length > 0) && (
+              <button
+                className="icon-btn"
+                title="Item options"
+                aria-label={`Options for ${item.text}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onMenuChange(menuOpen ? null : item.id)}
+              >
+                <MoreVertical size={20} />
+              </button>
+            )}
+            {menuOpen && (
+              <>
+                <div
+                  style={{ position: "fixed", inset: 0, zIndex: 40 }}
+                  onClick={() => onMenuChange(null)}
+                />
+                <div className="card list-menu item-menu">
+                  {otherLists.length > 0 && (
+                    <>
+                      <div className="small muted" style={{ padding: "0.25rem 0.6rem" }}>
+                        Move to…
+                      </div>
+                      {otherLists.map((l) => (
+                        <button key={l.id} type="button" onClick={() => onMove(item.id, l.id)}>
+                          {l.name}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {canRemoveItems && (
+                    <>
+                      {otherLists.length > 0 && (
+                        <div style={{ borderTop: "1px solid var(--border)", margin: "0.25rem 0" }} />
+                      )}
+                      <button type="button" className="danger" onClick={() => onDelete(item.id)}>
+                        Delete item
                       </button>
-                    ))}
-                  </>
-                )}
-                {canRemoveItems && (
-                  <>
-                    {otherLists.length > 0 && (
-                      <div style={{ borderTop: "1px solid var(--border)", margin: "0.25rem 0" }} />
-                    )}
-                    <button type="button" className="danger" onClick={() => onDelete(item.id)}>
-                      Delete item
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )}
-        </span>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </span>
+        </div>
+        <FieldError message={textModeration.error} />
       </div>
     );
   }
@@ -286,7 +321,7 @@ function ListItem({ item, canCompleteItems, canEditItems, canRemoveItems, lists,
 
 function ListCard({
   list, canAddItems, canRemoveItems, canCompleteItems, canEditItems, canDeleteLists,
-  drafts, menuFor, onMenuChange, onDraftChange, onAdd, onToggle, onDeleteItem, onDeleteList, onFullscreen,
+  drafts, menuFor, onMenuChange, onDraftChange, onAdd, addError, onAddBlur, onToggle, onDeleteItem, onDeleteList, onFullscreen,
   lists, editingItemId, itemMenuFor, onStartEdit, onUpdateItem, onMoveItem, onItemMenuChange, onCancelEdit,
 }) {
   const uncheckedItems = list.items.filter((i) => !i.checked);
@@ -371,14 +406,18 @@ function ListCard({
       )}
 
       {canAddItems && (
-        <div className="row">
-          <input
-            className="grow"
-            value={drafts[list.id] || ""}
-            onChange={(e) => onDraftChange(list.id, e.target.value)}
-            placeholder={`Add to ${list.name}…`}
-          />
-          <button className="primary" onClick={() => onAdd(list.id)}>Add</button>
+        <div>
+          <div className="row">
+            <input
+              className="grow"
+              value={drafts[list.id] || ""}
+              onChange={(e) => onDraftChange(list.id, e.target.value)}
+              onBlur={onAddBlur}
+              placeholder={`Add to ${list.name}…`}
+            />
+            <button className="primary" onClick={() => onAdd(list.id)}>Add</button>
+          </div>
+          <FieldError message={addError} />
         </div>
       )}
 
@@ -391,7 +430,7 @@ function ListCard({
   );
 }
 
-function FullscreenList({ list, canAddItems, canRemoveItems, canCompleteItems, canEditItems, draft, onDraftChange, onAdd, onToggle, onDeleteItem, onClose, lists, editingItemId, itemMenuFor, onStartEdit, onUpdateItem, onMoveItem, onItemMenuChange, onCancelEdit }) {
+function FullscreenList({ list, canAddItems, canRemoveItems, canCompleteItems, canEditItems, draft, onDraftChange, onAdd, addError, onAddBlur, onToggle, onDeleteItem, onClose, lists, editingItemId, itemMenuFor, onStartEdit, onUpdateItem, onMoveItem, onItemMenuChange, onCancelEdit }) {
   const uncheckedItems = list.items.filter((i) => !i.checked);
   const checkedItems = list.items.filter((i) => i.checked);
   const renderList = (item) => (
@@ -457,15 +496,19 @@ function FullscreenList({ list, canAddItems, canRemoveItems, canCompleteItems, c
           )}
 
           {canAddItems && (
-            <div className="row">
-              <input
-                className="grow"
-                value={draft}
-                onChange={(e) => onDraftChange(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && onAdd(list.id)}
-                placeholder={`Add to ${list.name}…`}
-              />
-              <button className="primary" onClick={() => onAdd(list.id)}>Add</button>
+            <div>
+              <div className="row">
+                <input
+                  className="grow"
+                  value={draft}
+                  onChange={(e) => onDraftChange(e.target.value)}
+                  onBlur={onAddBlur}
+                  onKeyDown={(e) => e.key === "Enter" && onAdd(list.id)}
+                  placeholder={`Add to ${list.name}…`}
+                />
+                <button className="primary" onClick={() => onAdd(list.id)}>Add</button>
+              </div>
+              <FieldError message={addError} />
             </div>
           )}
 

@@ -7,6 +7,8 @@ import {
   getRoles, getAdminModules, getMemberModules, setMemberModule,
 } from "../../api.js";
 import { usePolling } from "../../realtime.js";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 // Manage household members: name, photo, birthday and gender, plus the role,
 // admin flag and optional email sign-in that decide what they can reach.
@@ -115,6 +117,7 @@ function MemberForm({ roles, initial, lastAdmin, onCancel, onSaved }) {
   const galleryRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const nameModeration = useModerationField("name");
 
   const isPerson = true;
   // Admin is the role that reviews other people's tasks. Someone who already
@@ -231,19 +234,24 @@ function MemberForm({ roles, initial, lastAdmin, onCancel, onSaved }) {
       email: email.trim() || null,
       ...(password ? { password } : {}),
     };
-    let saved = initial;
-    if (initial) await updateMember(initial.id, payload);
-    else saved = await createMember(payload);
-    if (saved?.id) {
-      await Promise.all(
-        Object.entries(moduleOverrides)
-          .filter(([, enabled]) => enabled !== undefined)
-          .map(([module, enabled]) => setMemberModule(saved.id, module, enabled))
-      );
+    try {
+      await nameModeration.check(name);
+      let saved = initial;
+      if (initial) await updateMember(initial.id, payload);
+      else saved = await createMember(payload);
+      if (saved?.id) {
+        await Promise.all(
+          Object.entries(moduleOverrides)
+            .filter(([, enabled]) => enabled !== undefined)
+            .map(([module, enabled]) => setMemberModule(saved.id, module, enabled))
+        );
+      }
+      onCancel();
+      onSaved();
+      window.dispatchEvent(new Event("fh:user-changed"));
+    } catch (err) {
+      nameModeration.capture(err);
     }
-    onCancel();
-    onSaved();
-    window.dispatchEvent(new Event("fh:user-changed"));
   }
 
   async function handleResetPassword() {
@@ -344,10 +352,12 @@ function MemberForm({ roles, initial, lastAdmin, onCancel, onSaved }) {
                 <input
                   id="member-name"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => { setName(e.target.value); nameModeration.setError(""); }}
+                  onBlur={() => nameModeration.check(name).catch(() => {})}
                   required
                   autoFocus
                 />
+                <FieldError message={nameModeration.error} />
               </div>
 
               {isPerson ? (

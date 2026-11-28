@@ -62,6 +62,7 @@ export const ALL_TABLES = [
   "invitations",
   "instance_operators",
   "audit_entries",
+  "moderation_terms",
   "kiosk_devices",
   "pricing_config",
   "clans",
@@ -71,17 +72,22 @@ export const ALL_TABLES = [
 // SQLite (container)
 // ---------------------------------------------------------------------------
 
-export async function makeSqliteDatabase(): Promise<TestDatabase> {
-  const raw = new Database(":memory:");
-  for (const stmt of await coreMigrationStatements()) raw.exec(stmt);
-  await ensureTenantSchema(raw);
-  // The container boots via initModules → module migrate(); the tasks module
-  // applies the guarded task_occurrences rebuild (nullable completed_at) that
-  // the schema migrations can't express, so mirror it here for parity.
-  await ensureTaskOccurrencesTable(raw);
-  await ensureListItemsColumns(raw);
-  await ensureTaskSchemaCleanup(raw);
-  await ensureHolidaysTable(raw);
+export async function makeSqliteDatabase(
+  file = ":memory:",
+  migrate = true
+): Promise<TestDatabase> {
+  const raw = new Database(file);
+  if (migrate) {
+    for (const stmt of await coreMigrationStatements()) raw.exec(stmt);
+    await ensureTenantSchema(raw);
+    // The container boots via initModules → module migrate(); the tasks module
+    // applies the guarded task_occurrences rebuild (nullable completed_at) that
+    // the schema migrations can't express, so mirror it here for parity.
+    await ensureTaskOccurrencesTable(raw);
+    await ensureListItemsColumns(raw);
+    await ensureTaskSchemaCleanup(raw);
+    await ensureHolidaysTable(raw);
+  }
   const sqlite = drizzleFromSqlite(raw);
   const selectAll = (q: string): Record<string, unknown>[] =>
     (raw.prepare(q) as { all(): unknown[] }).all() as Record<string, unknown>[];

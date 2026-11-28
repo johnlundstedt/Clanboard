@@ -27,6 +27,13 @@ import {
 import { getDb, readJson, respond } from "../../web/helpers.js";
 import { requireOperator, security } from "../../web/security.js";
 import { checkRateLimit } from "../../core/abuse.js";
+import {
+  addGlobalBlockTerm,
+  listGlobalBlockTerms,
+  removeGlobalBlockTerm,
+} from "../../core/moderation.js";
+import { refreshAllCalendarModerationFlags } from "../../core/calendar.js";
+import { notifyCalendar } from "../../web/events.js";
 
 function clientIp(c) {
   return (
@@ -81,6 +88,29 @@ app.post("/login", (c) =>
 app.use("*", requireOperator);
 
 app.get("/session", (c) => respond(c, () => ({ ok: true, operator: operator(c) })));
+
+app.get("/moderation/terms", (c) =>
+  respond(c, () => listGlobalBlockTerms(getDb(c)))
+);
+
+app.post("/moderation/terms", (c) =>
+  respond(c, async () => {
+    const body = await readJson(c);
+    const term = await addGlobalBlockTerm(getDb(c), { type: "operator", id: operator(c).id }, body.term);
+    const clanIds = await refreshAllCalendarModerationFlags(getDb(c));
+    clanIds.forEach(notifyCalendar);
+    return term;
+  }, { status: 201 })
+);
+
+app.delete("/moderation/terms/:id", (c) =>
+  respond(c, async () => {
+    await removeGlobalBlockTerm(getDb(c), { type: "operator", id: operator(c).id }, Number(c.req.param("id")));
+    const clanIds = await refreshAllCalendarModerationFlags(getDb(c));
+    clanIds.forEach(notifyCalendar);
+    return null;
+  }, { status: 204 })
+);
 
 app.post("/impersonation/end", (c) =>
   respond(c, async () => {

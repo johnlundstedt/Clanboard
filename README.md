@@ -56,10 +56,21 @@ image; keep secrets out of the image and out of version control.
 | `STRIPE_WEBHOOK_SECRET` | unset | Verifies Stripe webhook signatures |
 | `STRIPE_PRICE_MONTHLY` | unset | Stripe Price ID for the monthly plan |
 | `STRIPE_PRICE_YEARLY` | unset | Stripe Price ID for the yearly plan |
+| `MODERATION_ENABLED` | `1` | Enables server-side content moderation; `0`, `false`, `no`, `off`, or `disabled` turns enforcement off |
 
 Numeric values must be positive integers, except `DELETION_GRACE_DAYS`, which
 may be zero. Provider secret keys and webhook
 secrets are server-only and are never returned to the browser.
+
+Content moderation rejects new clan-visible text with a generic
+family-friendly-language error and a stable field/code descriptor. Existing
+content is never scanned or rewritten: policy changes are forward-only, and
+restarting with `MODERATION_ENABLED` disabled allows writes while leaving
+stored content and policy terms intact. Clan admins can add allow terms
+and extra blocked terms for their own clan; instance operators manage global
+blocked terms. If an allowed term was flagged in synced calendar text, its flag
+is refreshed automatically without a manual resync. Credentials, API keys,
+password-reset values, and private operator support notes are excluded.
 
 ## URLs and sessions
 
