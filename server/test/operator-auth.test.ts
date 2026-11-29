@@ -31,7 +31,6 @@ const details = {
   slug: "smiths",
   billing_email: "owner@example.com",
   admin_name: "Ada",
-  password: "Strong!Pass1",
 };
 
 afterAll(async () => {
@@ -125,7 +124,7 @@ for (const backend of backends) {
         headers: { Cookie: `${sessionCookieName}=${promotedToken}` },
       });
       expect(promotedResponse.status).toBe(403);
-      expect(await verifyOperatorCredentials(db.db, "Ada", details.password)).toBeNull();
+      expect(await verifyOperatorCredentials(db.db, "Ada", signup.temporaryPassword)).toBeNull();
     });
   });
 }

@@ -5,6 +5,7 @@ import {
   assertBillingAdmin,
   createCheckoutSession,
 } from "../src/core/billing.js";
+import { activateOwnerOnFirstLogin } from "../src/core/auth.js";
 import { getClanAccess, listWritableClanIds } from "../src/core/clan-status.js";
 import { initConfig } from "../src/core/config.js";
 import { initContainerDb } from "../src/core/container-db.js";
@@ -17,7 +18,7 @@ import {
 } from "../src/core/kiosk-devices.js";
 import { listLists, createList, addItem, autoDeleteCheckedItems } from "../src/core/lists.js";
 import { createRole } from "../src/core/admin.js";
-import { issueVerification, signupClan, verifyEmail } from "../src/core/signup.js";
+import { signupClan } from "../src/core/signup.js";
 import { bindWsBroadcast, notify } from "../src/web/events.js";
 import {
   createSecurity,
@@ -89,19 +90,15 @@ for (const backend of backends) {
         clan_name: "Alpha",
         billing_email: "alpha@example.test",
         admin_name: "Alex",
-        password: "S3cret!pass",
       });
       const beta = await signupClan(db.db, {
         clan_name: "Beta",
         billing_email: "beta@example.test",
         admin_name: "Alex",
-        password: "S3cret!pass",
       });
 
-      const alphaVerification = await issueVerification(db.db, alpha.billing.email);
-      const betaVerification = await issueVerification(db.db, beta.billing.email);
-      await verifyEmail(db.db, alphaVerification.token);
-      await verifyEmail(db.db, betaVerification.token);
+      await activateOwnerOnFirstLogin(db.db, alpha.admin);
+      await activateOwnerOnFirstLogin(db.db, beta.admin);
 
       const alphaToken = await signSession(SECRET, {
         userId: alpha.admin.id,

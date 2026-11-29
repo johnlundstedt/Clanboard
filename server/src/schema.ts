@@ -35,6 +35,7 @@ export const clans = sqliteTable("clans", {
   billingStatusChangedAt: text("billing_status_changed_at")
     .notNull()
     .default("1970-01-01 00:00:00"),
+  onboardingCompletedAt: text("onboarding_completed_at"),
   anonymizedAt: text("anonymized_at"),
   deletedAt: text("deleted_at"),
   createdAt: text("created_at")
@@ -66,8 +67,6 @@ export const billingIdentities = sqliteTable("billing_identities", {
     .notNull()
     .references(() => clans.id, { onDelete: "cascade" }),
   verifiedAt: text("verified_at"),
-  verificationTokenHash: text("verification_token_hash"),
-  verificationExpiresAt: text("verification_expires_at"),
   trialStartedAt: text("trial_started_at"),
   trialEndsAt: text("trial_ends_at"),
   stripeCustomerId: text("stripe_customer_id"),

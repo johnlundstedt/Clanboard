@@ -21,7 +21,6 @@ const details = {
   clan_name: "Smiths",
   billing_email: "owner@example.com",
   admin_name: "Ada",
-  password: "Strong!Pass1",
 };
 
 function stripeFetch(result: Record<string, unknown>) {

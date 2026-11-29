@@ -107,7 +107,26 @@ function defaultRoleModule(name: string) {
   };
 }
 
-// Seed the default family roles on a fresh database (called at migrate time).
+export interface RoleSeed {
+  name: string;
+  modules: Array<{ name: string; enabled: boolean; caps: string }>;
+}
+
+export function roleSeedData(): RoleSeed[] {
+  return Object.entries(DEFAULT_ROLES).map(([roleName, roleCfg]) => ({
+    name: roleName,
+    modules: Object.entries(roleCfg).map(([moduleName, moduleCfg]) => ({
+      name: moduleName,
+      enabled: true,
+      caps: JSON.stringify(
+        Object.fromEntries(
+          (CAPS[moduleName] || []).map((cap) => [cap, moduleCfg[cap] === true])
+        )
+      ),
+    })),
+  }));
+}
+
 export async function seedDefaultRoles(db: DbClient, clanId?: number) {
   const clanIds =
     clanId === undefined
@@ -121,24 +140,21 @@ export async function seedDefaultRoles(db: DbClient, clanId?: number) {
       .get();
     if (count?.n) continue;
 
-    for (const [roleName, roleCfg] of Object.entries(DEFAULT_ROLES)) {
+    for (const role of roleSeedData()) {
       const inserted = await db
         .insert(membersRoles)
-        .values({ clanId: id, name: roleName })
+        .values({ clanId: id, name: role.name })
         .returning({ id: membersRoles.id })
         .get();
-      for (const [moduleName, moduleCfg] of Object.entries(roleCfg)) {
-        const caps = Object.fromEntries(
-          (CAPS[moduleName] || []).map((c) => [c, moduleCfg[c] === true])
-        );
+      for (const module of role.modules) {
         await db
           .insert(roleModules)
           .values({
             clanId: id,
             roleId: inserted.id,
-            name: moduleName,
-            enabled: true,
-            caps: JSON.stringify(caps),
+            name: module.name,
+            enabled: module.enabled,
+            caps: module.caps,
           })
           .run();
       }

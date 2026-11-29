@@ -54,13 +54,11 @@ for (const backend of backends) {
         clan_name: "Alpha",
         billing_email: "alpha@example.com",
         admin_name: "Alice",
-        password: "Strong!Pass1",
       });
       const gamma = await signupClan(db.db, {
         clan_name: "Gamma",
         billing_email: "gamma@example.com",
         admin_name: "Gina",
-        password: "Strong!Pass1",
       });
       await db.db
         .update(clans)

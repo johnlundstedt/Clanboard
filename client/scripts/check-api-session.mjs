@@ -14,6 +14,10 @@ assert.equal((source.match(/\bfetch\(/g) || []).length, 1, "all requests go thro
 assert(!/X-Clan|clan-id/i.test(source), "no client-supplied clan header");
 assert(source.includes('path.startsWith("/operator/")'), "non-operator paths reject tenant ids");
 assert(!/\bslug\b/i.test(source), "auth and tenant APIs must not send tenant slugs");
+assert(
+  !/signup\/resend|signup\/verify|verifyEmail|resendVerification/.test(source),
+  "verification APIs are removed"
+);
 
 assert(source.includes("export const login = (email, password) =>"));
 assert(source.includes("JSON.stringify({ email, password })"));
@@ -23,6 +27,9 @@ assert(source.includes("export const pairKiosk = (token) =>"));
 assert(source.includes("JSON.stringify({ token })"));
 assert(source.includes('export const getAdminSettings = () => req("/admin/settings");'));
 assert(source.includes("export const setAdminSettings = (s) =>"));
+assert(source.includes("export const completeOnboarding = (details) =>"));
+assert(source.includes('req("/onboarding/complete"'));
+assert(source.includes("err.errors = errorBody.errors"));
 
 const blocks = source.split(/\nexport const /).slice(1);
 for (const block of blocks) {
@@ -36,15 +43,18 @@ for (const block of blocks) {
 
 assert(!/\bslug\b|clan_slug|clanSlug|shouldRejectClanRoute/.test(sessionSource));
 assert(!/clan_slug|clanSlug|shouldRejectClanRoute|route\.slug/.test(appSource));
-assert(appSource.includes("if (verificationDone)"), "verification always shows its result screen");
+assert(appSource.includes("Check your email"), "signup shows a check-email result");
 assert(
-  appSource.includes("Your email has been verified and your clan's trial is active."),
-  "verification confirms success without asking for login"
+  appSource.includes("We sent a temporary password to"),
+  "check-email explains the mailed temporary password"
 );
+assert(!/verificationDone|verifyEmail|resendVerification|signup\/verify|signup\/resend/.test(appSource));
 assert(!appSource.includes("Sign in to continue."));
 assert(!appSource.includes("Clan {user.clan_id}"), "header must not expose the clan id");
 assert(appSource.includes("<strong>{user.name}</strong>"), "header shows the signed-in user's name");
 assert(appSource.includes('<span className="small muted">{user.clan_name}</span>'));
+assert(appSource.includes("onboarding_required"), "session flow carries the onboarding signal");
+assert(appSource.includes("<OnboardingWizard"), "session flow renders the onboarding wizard");
 
 assert.deepEqual(
   sessionFromMe({ id: 7, clan_id: 3, impersonation: { active: true } }),

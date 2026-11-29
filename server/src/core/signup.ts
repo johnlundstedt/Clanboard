@@ -1,31 +1,39 @@
 import { and, eq, sql } from "drizzle-orm";
-import { hashPassword, publicUser, validateNewPassword, type PublicUser } from "./auth.js";
+import { generateTemporaryPassword, hashPassword, publicUser, type PublicUser } from "./auth.js";
+import { roleSeedData } from "./admin.js";
 import { normalizeEmail } from "./email-address.js";
 import { getConfig } from "./config.js";
 import { DEFAULT_MODULE_NAMES, type DbClient } from "./db.js";
-import { badRequest, HttpError, notFound } from "./errors.js";
+import { badRequest, HttpError } from "./errors.js";
 import { getPricingConfig } from "./pricing.js";
-import { hashToken, isExpired, randomToken } from "./tokens.js";
-import { billingIdentities, clans, modules, users } from "../schema.js";
+import {
+  billingIdentities,
+  clans,
+  membersRoles,
+  modules,
+  roleModules,
+  users,
+} from "../schema.js";
 import { assertContentAllowed } from "./moderation.js";
 
 export interface SignupInput {
   clan_name?: unknown;
   billing_email?: unknown;
   admin_name?: unknown;
-  password?: unknown;
 }
 
 export interface SignupResult {
   clan: { id: number; name: string };
   billing: { id: number; email: string; clanId: number };
   admin: PublicUser;
+  temporaryPassword: string;
 }
 
 interface SignupValues {
   clanName: string;
   email: string;
   adminName: string;
+  temporaryPassword: string;
   passwordHash: string;
   currency: string;
   priceMonthly: number;
@@ -55,16 +63,11 @@ async function validateSignup(db: DbClient, body: SignupInput) {
   }
   await assertContentAllowed(db, 0, body.clan_name, "clan_name");
   await assertContentAllowed(db, 0, body.admin_name, "admin_name");
-  const passwordError = validateNewPassword(
-    typeof body.password === "string" ? body.password : undefined
-  );
-  if (passwordError) throw badRequest(passwordError);
 
   return {
     clanName: body.clan_name.trim().slice(0, 80),
     email: normalizeBillingEmail(body.billing_email),
     adminName: body.admin_name.trim().slice(0, 80),
-    password: body.password as string,
     db,
   };
 }
@@ -161,6 +164,7 @@ async function loadResult(db: DbClient, values: SignupValues): Promise<SignupRes
     clan: { id: row.clanId, name: row.clanName },
     billing: { id: row.billingId, email: row.billingEmail, clanId: row.billingClanId },
     admin,
+    temporaryPassword: values.temporaryPassword,
   };
 }
 
@@ -195,7 +199,7 @@ function insertWithReturning(db: DbClient, values: SignupValues): void {
       passwordHash: values.passwordHash,
       isAdmin: true,
       loginEnabled: true,
-      mustChangePassword: false,
+      mustChangePassword: true,
     })
     .returning()
     .get();
@@ -206,11 +210,49 @@ function insertWithReturning(db: DbClient, values: SignupValues): void {
     )
     .onConflictDoNothing()
     .run();
+  for (const role of roleSeedData()) {
+    const inserted = sync
+      .insert(membersRoles)
+      .values({ clanId: clan.id, name: role.name })
+      .returning()
+      .get();
+    for (const module of role.modules) {
+      sync
+        .insert(roleModules)
+        .values({
+          clanId: clan.id,
+          roleId: inserted.id,
+          name: module.name,
+          enabled: module.enabled,
+          caps: module.caps,
+        })
+        .onConflictDoNothing()
+        .run();
+    }
+  }
 }
 
 async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<SignupResult> {
   const clanId = sql`(SELECT id FROM ${clans} ORDER BY id DESC LIMIT 1)`;
   const billingClanId = sql`(SELECT clan_id FROM ${billingIdentities} WHERE ${billingIdentities.email} = ${values.email})`;
+  const roleQueries = roleSeedData().flatMap((role) => {
+    const roleId = sql`(SELECT id FROM ${membersRoles} WHERE ${membersRoles.clanId} = ${clanId} AND ${membersRoles.name} = ${role.name})`;
+    return [
+      db.insert(membersRoles).values({ clanId, name: role.name }).onConflictDoNothing(),
+      ...role.modules.map((module) =>
+        db
+          .insert(roleModules)
+          .values({
+            clanId,
+            roleId,
+            name: module.name,
+            enabled: module.enabled,
+            caps: module.caps,
+          })
+          .onConflictDoNothing()
+      ),
+    ];
+  });
   await db.batch([
     db.insert(clans).values({
       name: values.clanName,
@@ -228,7 +270,7 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
       passwordHash: values.passwordHash,
       isAdmin: true,
       loginEnabled: true,
-      mustChangePassword: false,
+      mustChangePassword: true,
     }),
     db
       .insert(modules)
@@ -236,6 +278,7 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
         DEFAULT_MODULE_NAMES.map((name) => ({ clanId, name, enabled: true }))
       )
       .onConflictDoNothing(),
+    ...roleQueries,
   ]);
   return loadResult(db, values);
 }
@@ -245,11 +288,13 @@ export async function signupClan(db: DbClient, body: SignupInput): Promise<Signu
   await assertTrialEligible(db, validated.email);
   await assertOwnerEmailAvailable(db, validated.email);
   const pricing = await getPricingConfig(db);
+  const temporaryPassword = generateTemporaryPassword();
   const values: SignupValues = {
     clanName: validated.clanName,
     email: validated.email,
     adminName: validated.adminName,
-    passwordHash: hashPassword(validated.password),
+    temporaryPassword,
+    passwordHash: hashPassword(temporaryPassword),
     currency: pricing.currency,
     priceMonthly: pricing.monthly,
     priceYearly: pricing.yearly,
@@ -263,101 +308,4 @@ export async function signupClan(db: DbClient, body: SignupInput): Promise<Signu
   if (!transactional.transaction) throw new HttpError(500, "Signup transactions are unavailable");
   transactional.transaction((tx) => insertWithReturning(tx, values));
   return loadResult(db, values);
-}
-
-const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
-
-export interface VerificationIssue {
-  email: string;
-  token: string;
-  expiresAt: string;
-}
-
-export async function issueVerification(
-  db: DbClient,
-  emailInput: unknown
-): Promise<VerificationIssue> {
-  const email = normalizeBillingEmail(emailInput);
-  const identity = await db
-    .select()
-    .from(billingIdentities)
-    .where(eq(billingIdentities.email, email))
-    .get();
-  if (!identity) throw notFound("Billing email not found");
-  if (identity.verifiedAt) throw badRequest("Billing email is already verified");
-
-  const token = randomToken();
-  const tokenHash = await hashToken(token);
-  const expiresAt = new Date(Date.now() + VERIFICATION_TTL_MS).toISOString();
-  await db
-    .update(billingIdentities)
-    .set({ verificationTokenHash: tokenHash, verificationExpiresAt: expiresAt })
-    .where(eq(billingIdentities.id, identity.id))
-    .run();
-  return { email, token, expiresAt };
-}
-
-export interface VerificationResult {
-  clanId: number;
-  email: string;
-  verifiedAt: string;
-  trialEndsAt: string;
-}
-
-async function applyVerification(
-  db: DbClient,
-  identityId: number,
-  clanId: number,
-  verifiedAt: string,
-  trialEndsAt: string
-): Promise<void> {
-  const values = {
-    verifiedAt,
-    verificationTokenHash: null,
-    verificationExpiresAt: null,
-    trialStartedAt: verifiedAt,
-    trialEndsAt,
-  };
-  if (hasBatch(db)) {
-    await db.batch([
-      db.update(billingIdentities).set(values).where(eq(billingIdentities.id, identityId)),
-      db
-        .update(clans)
-        .set({ billingStatus: "trialing", billingStatusChangedAt: verifiedAt, updatedAt: verifiedAt })
-        .where(eq(clans.id, clanId)),
-    ]);
-    return;
-  }
-  const sync = db as any;
-  sync.transaction((tx: any) => {
-    tx.update(billingIdentities).set(values).where(eq(billingIdentities.id, identityId)).run();
-    tx
-      .update(clans)
-      .set({ billingStatus: "trialing", billingStatusChangedAt: verifiedAt, updatedAt: verifiedAt })
-      .where(eq(clans.id, clanId))
-      .run();
-  });
-}
-
-export async function verifyEmail(
-  db: DbClient,
-  tokenInput: unknown
-): Promise<VerificationResult> {
-  if (typeof tokenInput !== "string" || !tokenInput.trim()) {
-    throw badRequest("Verification token is required");
-  }
-  const tokenHash = await hashToken(tokenInput.trim());
-  const identity = await db
-    .select()
-    .from(billingIdentities)
-    .where(eq(billingIdentities.verificationTokenHash, tokenHash))
-    .get();
-  if (!identity || identity.verifiedAt || isExpired(identity.verificationExpiresAt)) {
-    throw badRequest("Verification link is invalid or expired");
-  }
-
-  const verifiedAt = new Date().toISOString();
-  const trialEndsAt = new Date(Date.now() + getConfig().trialDays * 24 * 60 * 60 * 1000).toISOString();
-  await applyVerification(db, identity.id, identity.clanId, verifiedAt, trialEndsAt);
-  return { clanId: identity.clanId, email: identity.email, verifiedAt, trialEndsAt };
 }

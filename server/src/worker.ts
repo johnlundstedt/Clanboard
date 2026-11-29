@@ -60,6 +60,7 @@ import tasksModule from "./modules/tasks/index.js";
 import mealPlanModule from "./modules/mealplan/index.js";
 import calendarModule from "./modules/calendar/index.js";
 import dashboardModule from "./modules/dashboard/index.js";
+import onboardingModule from "./modules/onboarding/index.js";
 import adminModule from "./modules/admin/index.js";
 import moderationModule from "./modules/moderation/index.js";
 import moderationPublicModule from "./modules/moderation-public/index.js";
@@ -244,6 +245,7 @@ async function ensureApp(env: Env): Promise<void> {
     registerModule(mealPlanModule);
     registerModule(calendarModule);
     registerModule(dashboardModule);
+    registerModule(onboardingModule);
     registerModule(adminModule);
     registerModule(moderationModule);
     registerModule(moderationPublicModule);

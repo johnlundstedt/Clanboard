@@ -20,13 +20,13 @@ unique login username. This is the bootstrap path for upgraded installations;
 subsequently created clans come from public signup and are not tied to those
 variables.
 
-Signed-out visitors land on `/`. New clans start at `/signup` and are gated by
-email verification; invitations use `/invite?token=…`. Clans have their own
+Signed-out visitors land on `/`. New clans start at `/signup`, which emails a
+temporary password; invitations use `/invite?token=…`. Clans have their own
 members, settings, quotas, billing identity, modules, and wall displays, but no
 public clan URL.
 
-Set the clan's Site URL in Admin so invite, verification, and Stripe return links
-use the correct public host.
+Set the clan's Site URL in Admin so invite, temporary-password, and Stripe return
+links use the correct public host.
 
 ### Configuration
 
@@ -44,14 +44,14 @@ image; keep secrets out of the image and out of version control.
 | `CLAN_NAME` | `My Clan` | Display name for the initial clan |
 | `OPERATOR_USERNAME` | built-in default | Instance operator username |
 | `OPERATOR_SECRET` / `OPERATOR_PASSWORD` / `INSTANCE_OPERATOR_SECRET` | unset | Operator secret; operator bootstrap is skipped unless username and secret exist |
-| `RESEND_API_KEY` | unset | Sends email verification and password-reset messages |
-| `TRIAL_DAYS` | `30` | Length of a verified new clan's trial |
+| `RESEND_API_KEY` | unset | Sends temporary passwords, invitations, and password-reset messages |
+| `TRIAL_DAYS` | `30` | Length of a new clan's trial after first login |
 | `INVITE_TTL_HOURS` | configured default | Invitation validity window |
 | `DELETION_GRACE_DAYS` | `30` | Grace period before operators export/anonymize/delete a clan without override |
 | `QUOTA_MEMBERS` | `10` | Default member limit for new clans |
 | `QUOTA_CALENDARS` | `5` | Default calendar connection limit for new clans |
 | `QUOTA_UPLOAD_BYTES` | `104857600` | Default upload budget per clan, in bytes |
-| `SIGNUP_RATE_LIMIT` / `VERIFICATION_RATE_LIMIT` / `RATE_LIMIT_WINDOW_SECONDS` | configured defaults | Signup and verification abuse controls |
+| `SIGNUP_RATE_LIMIT` / `RATE_LIMIT_WINDOW_SECONDS` | configured defaults | Signup abuse controls |
 | `CAPTCHA_*` | unset | Optional signup CAPTCHA settings |
 | `STRIPE_SECRET_KEY` | unset | Stripe API key; billing is unavailable until set |
 | `STRIPE_WEBHOOK_SECRET` | unset | Verifies Stripe webhook signatures |
@@ -80,6 +80,7 @@ password-reset values, and private operator support notes are excluded.
 | `/` | Marketing page when signed out, app shell when signed in |
 | `/login` | Email/password sign-in |
 | `/signup` | Create a new clan |
+| `/onboarding` | First-login family and wall-display setup |
 | `/invite?token=…` | Accept an invitation |
 | `/admin[/section]` | Clan admin |
 | `/billing`, `/billing/success` | Billing and checkout return |
@@ -94,10 +95,12 @@ wall display and show an unpaired screen if that device is revoked.
 
 ## Signup, trial, and billing
 
-New clans are created at `/signup`, email verification is required before most
-writes take effect, and one trial is allowed per billing email. Member,
-calendar, and upload quotas come from the environment defaults or the clan's
-billing override.
+New clans are created at `/signup`, which requires configured email delivery and
+does not open a session. The server emails a temporary password; the owner's
+first successful login activates the trial, then the forced password change and
+`/onboarding` wizard configure family members and an optional wall display. One
+trial is allowed per billing email. Member, calendar, and upload quotas come from
+the environment defaults or the clan's billing override.
 
 Set the Stripe secret key, webhook secret, monthly Price ID, and yearly Price ID
 to enable billing. Configure the webhook endpoint at
@@ -135,6 +138,10 @@ cd client && npm install && npm run dev
 ```
 
 Visit http://localhost:5173
+
+Public signup requires working email delivery. Set `RESEND_API_KEY`, or add the
+Resend API key in Admin settings, before testing signup; the signup route rejects
+requests when no sender is configured.
 
 ## Production (single container)
 
@@ -245,8 +252,9 @@ and rehearse the upgrade on a copy before deploying.
 ## Status
 
 Auth, module registry, all six modules (Tasks, Lists, Meal Plan, Calendar,
-Dashboard, Admin), multi-tenant clans, verification-gated signup, Stripe
-billing, the operator console with audited impersonation, tenant-scoped
+Dashboard, Admin), multi-tenant clans, temporary-password signup with
+first-login activation and onboarding, Stripe billing, the operator console with
+audited impersonation, tenant-scoped
 realtime/uploads, and per-device wall-display pairing/revocation are
 implemented. Realtime uses WebSocket on the same process with a short-polling
 fallback. See `docs/spec.md` for requirements.

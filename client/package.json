@@ -5,9 +5,10 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "npm run test:routes && npm run test:api && npm run test:status && npm run test:moderation && npm run test:read-aloud",
+    "test": "npm run test:routes && npm run test:api && npm run test:onboarding && npm run test:status && npm run test:moderation && npm run test:read-aloud",
     "test:routes": "node scripts/check-routes.mjs",
     "test:api": "node scripts/check-api-session.mjs",
+    "test:onboarding": "node scripts/check-onboarding.mjs",
     "test:status": "node scripts/check-status.mjs",
     "test:moderation": "node scripts/check-moderation.mjs",
     "test:read-aloud": "node scripts/check-read-aloud.mjs"

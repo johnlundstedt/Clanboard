@@ -30,6 +30,8 @@ async function seedUser(
     email?: string;
     login_enabled?: boolean;
     is_admin?: boolean;
+    is_kiosk?: boolean;
+    system_account?: boolean;
     role_id?: number | null;
     withPassword?: string;
   } = {}
@@ -41,6 +43,8 @@ async function seedUser(
       email: opts.email ?? null,
       loginEnabled: opts.login_enabled ?? false,
       isAdmin: opts.is_admin ?? false,
+      isKiosk: opts.is_kiosk ?? false,
+      systemAccount: opts.system_account ?? false,
       roleId: opts.role_id ?? null,
       passwordHash: opts.withPassword ? hashPassword(opts.withPassword) : null,
     })
@@ -240,6 +244,47 @@ for (const backend of backends) {
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
       expect(me.family_name).toBe("Clanboard");
       expect(me.speech_rate).toBe(1);
+    });
+
+    it("getMePayload limits onboarding to the incomplete current owner", async () => {
+      await db.db.update(s.clans).set({ onboardingCompletedAt: null }).where(eq(s.clans.id, 1)).run();
+      const owner = await seedUser(db, {
+        name: "Owner",
+        email: "owner@example.test",
+        login_enabled: true,
+        is_admin: true,
+      });
+      await db.db.insert(s.billingIdentities).values({ email: "owner@example.test", clanId: 1 }).run();
+      const otherAdmin = await seedUser(db, { name: "OtherAdmin", is_admin: true });
+      const member = await seedUser(db, { name: "Member" });
+      const kiosk = await seedUser(db, { name: "Kiosk", is_admin: true, is_kiosk: true, system_account: true });
+
+      expect((await auth.getMePayload(db.db, snakeUserRow(owner))).onboarding_required).toBe(true);
+      expect((await auth.getMePayload(db.db, snakeUserRow(otherAdmin))).onboarding_required).toBe(false);
+      expect((await auth.getMePayload(db.db, snakeUserRow(member))).onboarding_required).toBe(false);
+      expect((await auth.getMePayload(db.db, snakeUserRow(kiosk))).onboarding_required).toBe(false);
+      expect(
+        (
+          await auth.getMePayload(db.db, snakeUserRow(owner), 1, {
+            active: true,
+            read_only: true,
+            session_id: "impersonation",
+            operator_id: 1,
+            operator_username: "operator",
+            clan_id: 1,
+            user_id: owner.id,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            message: "Impersonating",
+          })
+        ).onboarding_required
+      ).toBe(false);
+
+      await db.db
+        .update(s.clans)
+        .set({ onboardingCompletedAt: new Date().toISOString() })
+        .where(eq(s.clans.id, 1))
+        .run();
+      expect((await auth.getMePayload(db.db, snakeUserRow(owner))).onboarding_required).toBe(false);
     });
 
     it("getMePayload reports suspension and trial expiry for member notices", async () => {

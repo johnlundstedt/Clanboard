@@ -7,6 +7,7 @@ export function readClanRoute(pathname, search) {
   if (path === "/") return { view: "home", token: null };
   if (path === "/login") return { view: "login", token: null };
   if (path === "/signup") return { view: "signup", token: null };
+  if (path === "/onboarding") return { view: "onboarding", token: null };
   if (path === "/invite") return { view: "invite", token: params.get("token") };
   if (path === "/kiosk") return { view: "kiosk", pair: false, token: null };
   if (path === "/kiosk/pair") {

@@ -75,7 +75,6 @@ for (const backend of backends) {
       clan_name: "Smiths",
       billing_email: "owner@example.com",
       admin_name: "Ada",
-      password: "Strong!Pass1",
     };
 
     it("processes an event once and never duplicates state changes or audits", async () => {

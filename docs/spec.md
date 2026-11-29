@@ -158,7 +158,7 @@ This is a first-class architectural constraint, not just a feature:
 - Apple Calendar / CalDAV sync alongside Google
 
 ## Operational Notes
-- Tenant entry points are `/signup`, `/login`, `/invite?token=…`, `/operator`, `/admin`, `/billing`, and `/kiosk`; README is the canonical setup and migration guide
-- Trial access is verification-gated and one trial is allowed per billing email; inactive/restricted clans block member-facing changes and kiosk pairing
+- Tenant entry points are `/signup`, `/login`, `/onboarding`, `/invite?token=…`, `/operator`, `/admin`, `/billing`, and `/kiosk`; README is the canonical setup and migration guide
+- Signup requires configured email delivery, mails a temporary password, and starts the trial on first successful login; one trial is allowed per billing email; inactive/restricted clans block member-facing changes and kiosk pairing
 - SQLite deployments use WAL-safe backups; D1 deployments use exports; upload/R2 assets must be backed up separately and restores rehearsed before migration
 - One browser session belongs to one clan: log out and sign in with a different email to switch clans; kiosk sessions are bound further to one device and show an unpaired screen after revocation

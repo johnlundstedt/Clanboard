@@ -21,7 +21,7 @@ import {
   listTransferTargets,
   transferClanOwnership,
 } from "../../core/ownership.js";
-import { issueVerification, signupClan, verifyEmail } from "../../core/signup.js";
+import { signupClan } from "../../core/signup.js";
 import { consumePairingCredential } from "../../core/kiosk-devices.js";
 import { processStripeEvent, verifyStripeSignature } from "../../core/webhook.js";
 
@@ -77,37 +77,17 @@ app.post("/signup", (c) =>
     const ip = clientIp(c);
     checkRateLimit({ action: "signup", key: ip });
     await validateCaptcha({ token: body.captcha_token, remoteIp: ip });
+    if (!(await email.emailConfigured(db))) {
+      throw Object.assign(
+        new Error("Email sending is not configured. Add a RESEND_API_KEY secret in the deployment config."),
+        { status: 400 }
+      );
+    }
     const result = await signupClan(db, body);
-    const verification = await issueVerification(db, result.billing.email);
-    await email.sendVerificationEmail(db, result.billing.email, verification.token);
-    await security().setSession(c, result.admin.id, result.clan.id);
-    return { ok: true, ...result };
-  })
-);
-
-app.post("/signup/resend", (c) =>
-  respond(c, async () => {
-    const db = getDb(c);
-    const body = await readJson(c);
-    const ip = clientIp(c);
-    const emailKey = String(body.email ?? body.billing_email ?? "");
-    checkRateLimit({ action: "verification", key: `${ip}:${emailKey}` });
-    await validateCaptcha({ token: body.captcha_token, remoteIp: ip });
-    const verification = await issueVerification(db, emailKey);
-    await email.sendVerificationEmail(db, verification.email, verification.token);
-    return { ok: true };
-  })
-);
-
-app.post("/signup/verify", (c) =>
-  respond(c, async () => {
-    const db = getDb(c);
-    const body = await readJson(c);
-    checkRateLimit({ action: "verification", key: clientIp(c) });
-    const result = await verifyEmail(db, body.token);
-    const owner = await getClanOwner(db, result.clanId);
-    if (owner) await security().setSession(c, owner.id, result.clanId);
-    return { ok: true, ...result };
+    const { temporaryPassword, ...safeResult } = result;
+    await email.sendWelcomeEmail(db, result.billing.email);
+    await email.sendTemporaryPasswordEmail(db, result.billing.email, temporaryPassword, "welcome");
+    return { ok: true, ...safeResult };
   })
 );
 
@@ -234,6 +214,7 @@ app.post("/login", (c) =>
     const db = getDb(c);
     const user = await core.verifyCredentials(db, body.email, body.password);
     await assertClanEnabled(db, user.clan_id ?? 1);
+    await core.activateOwnerOnFirstLogin(db, user);
     await security().setSession(c, user.id, user.clan_id ?? 1);
     return core.publicUser(user);
   })

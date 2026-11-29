@@ -2,6 +2,7 @@ export type AppView =
   | "home"
   | "login"
   | "signup"
+  | "onboarding"
   | "invite"
   | "kiosk"
   | "billing"

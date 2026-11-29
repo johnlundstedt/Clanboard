@@ -397,6 +397,7 @@ export async function respond(
       const impersonationExpired = (err as unknown as { impersonationExpired?: unknown }).impersonationExpired;
       const field = (err as unknown as { field?: unknown }).field;
       const code = (err as unknown as { code?: unknown }).code;
+      const errors = (err as unknown as { errors?: unknown }).errors;
       if (typeof retryAfter === "number") c.header("Retry-After", String(retryAfter));
       return c.json(
         {
@@ -406,6 +407,7 @@ export async function respond(
           ...(impersonationExpired ? { impersonation_expired: true } : {}),
           ...(typeof field === "string" ? { field } : {}),
           ...(typeof code === "string" ? { code } : {}),
+          ...(Array.isArray(errors) ? { errors } : {}),
         },
         status as ContentfulStatusCode
       );

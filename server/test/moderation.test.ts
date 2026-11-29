@@ -246,7 +246,6 @@ for (const backend of backends) {
           clan_name: "Safe family",
           billing_email: "safe@example.com",
           admin_name: "d4mn",
-          password: "Password1!",
         })
       ).rejects.toMatchObject({ field: "admin_name" });
       await expect(
@@ -254,7 +253,6 @@ for (const backend of backends) {
           clan_name: "Safe family",
           billing_email: "safe@example.com",
           admin_name: "Admin",
-          password: "D4mnPassword1!",
         })
       ).resolves.toBeTruthy();
 

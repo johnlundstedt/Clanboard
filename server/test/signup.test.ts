@@ -1,19 +1,24 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { memberEnabledModules, verifyCredentials } from "../src/core/auth.js";
+import {
+  activateOwnerOnFirstLogin,
+  memberEnabledModules,
+  verifyCredentials,
+} from "../src/core/auth.js";
 import { assertClanWritable, getClanAccess } from "../src/core/clan-status.js";
 import {
   DEFAULT_MODULE_NAMES,
   ensureDefaultModulesForAllClans,
   type DbClient,
 } from "../src/core/db.js";
+import { normalizeBillingEmail, signupClan } from "../src/core/signup.js";
 import {
-  issueVerification,
-  normalizeBillingEmail,
-  signupClan,
-  verifyEmail,
-} from "../src/core/signup.js";
-import { billingIdentities, clans, modules, users } from "../src/schema.js";
+  billingIdentities,
+  clans,
+  membersRoles,
+  modules,
+  users,
+} from "../src/schema.js";
 import { closeD1, makeD1Database, makeSqliteDatabase, type TestDatabase } from "./helpers/db.js";
 
 const backends = [
@@ -50,7 +55,6 @@ for (const backend of backends) {
       clan_name: "Smiths",
       billing_email: "Owner@Example.com",
       admin_name: "Ada",
-      password: "S3cret!pass",
     };
 
     async function counts() {
@@ -69,7 +73,7 @@ for (const backend of backends) {
       expect(() => normalizeBillingEmail("not-an-email")).toThrow("Invalid billing email");
     });
 
-    it("creates the clan, pending billing identity, and first admin together", async () => {
+    it("creates the clan, pending billing identity, owner, modules, and roles together", async () => {
       const result = await signupClan(db.db, valid);
 
       expect(result.clan).toMatchObject({ name: "Smiths" });
@@ -80,9 +84,10 @@ for (const backend of backends) {
         email: "owner@example.com",
         is_admin: true,
         login_enabled: true,
-        must_change_password: false,
+        must_change_password: true,
       });
       expect(result.admin).not.toHaveProperty("password_hash");
+      expect(result.temporaryPassword).toBeTruthy();
 
       const identity = await db.db
         .select()
@@ -91,12 +96,15 @@ for (const backend of backends) {
         .get();
       expect(identity).toMatchObject({
         verifiedAt: null,
-        verificationTokenHash: null,
         trialStartedAt: null,
         trialEndsAt: null,
       });
 
-      const loggedIn = await verifyCredentials(db.db, "owner@example.com", "S3cret!pass");
+      const loggedIn = await verifyCredentials(
+        db.db,
+        "owner@example.com",
+        result.temporaryPassword
+      );
       expect(loggedIn.clan_id).toBe(result.clan.id);
 
       const moduleRows = await db.db
@@ -115,6 +123,15 @@ for (const backend of backends) {
           )
         ).sort()
       ).toEqual([...DEFAULT_MODULE_NAMES].sort());
+
+      const roleRows = await db.db
+        .select()
+        .from(membersRoles)
+        .where(eq(membersRoles.clanId, result.clan.id))
+        .all();
+      expect(roleRows.map((role) => role.name).sort()).toEqual(
+        ["Parent", "Older Kids", "Younger Kids", "Kiosk"].sort()
+      );
       expect(await counts()).toEqual({ clans: 2, identities: 1, admins: 1 });
     });
 
@@ -142,7 +159,7 @@ for (const backend of backends) {
       ).toBe(true);
     });
 
-    it("keeps unverified clans read-only and starts the trial on verification", async () => {
+    it("activates the trial on the owner's first successful login", async () => {
       const result = await signupClan(db.db, valid);
       const before = await getClanAccess(db.db, result.clan.id);
       expect(before).toMatchObject({
@@ -152,39 +169,60 @@ for (const backend of backends) {
       });
       expect(before.trialEndsAt).toBeNull();
 
-      const first = await issueVerification(db.db, result.billing.email);
-      const second = await issueVerification(db.db, result.billing.email);
-      await expect(verifyEmail(db.db, first.token)).rejects.toMatchObject({ status: 400 });
-
-      const verified = await verifyEmail(db.db, second.token);
-      expect(Date.parse(verified.trialEndsAt)).toBeGreaterThan(Date.now());
-      const identity = await db.db
+      await expect(
+        verifyCredentials(db.db, "owner@example.com", "wrong-password")
+      ).rejects.toMatchObject({ status: 401 });
+      const identityBefore = (await db.db
         .select()
         .from(billingIdentities)
         .where(eq(billingIdentities.id, result.billing.id))
-        .get();
-      expect(identity).toMatchObject({
-        verifiedAt: verified.verifiedAt,
-        trialStartedAt: verified.verifiedAt,
-        trialEndsAt: verified.trialEndsAt,
-        verificationTokenHash: null,
-        verificationExpiresAt: null,
-      });
+        .get())!;
+      expect(identityBefore.verifiedAt).toBeNull();
 
+      const user = await verifyCredentials(db.db, "owner@example.com", result.temporaryPassword);
+      await activateOwnerOnFirstLogin(db.db, user);
+
+      const identity = (await db.db
+        .select()
+        .from(billingIdentities)
+        .where(eq(billingIdentities.id, result.billing.id))
+        .get())!;
+      expect(identity.verifiedAt).toBeTruthy();
+      expect(identity.trialStartedAt).toBe(identity.verifiedAt);
+      expect(Date.parse(identity.trialEndsAt!)).toBeGreaterThan(Date.now());
+
+      const clan = (await db.db.select().from(clans).where(eq(clans.id, result.clan.id)).get())!;
+      expect(clan.billingStatus).toBe("trialing");
       const after = await getClanAccess(db.db, result.clan.id);
       expect(after).toMatchObject({ verified: true, readOnly: false, readOnlyReason: null });
       await expect(assertClanWritable(db.db, result.clan.id)).resolves.toMatchObject({
         verified: true,
       });
-      await expect(issueVerification(db.db, result.billing.email)).rejects.toMatchObject({
-        status: 400,
-      });
+    });
+
+    it("leaves an already-activated clan unchanged on later logins", async () => {
+      const result = await signupClan(db.db, valid);
+      const user = await verifyCredentials(db.db, "owner@example.com", result.temporaryPassword);
+      await activateOwnerOnFirstLogin(db.db, user);
+      const before = await db.db
+        .select()
+        .from(billingIdentities)
+        .where(eq(billingIdentities.id, result.billing.id))
+        .get();
+      await activateOwnerOnFirstLogin(db.db, user);
+
+      const after = await db.db
+        .select()
+        .from(billingIdentities)
+        .where(eq(billingIdentities.id, result.billing.id))
+        .get();
+      expect(after).toEqual(before);
     });
 
     it("refuses a second trial for an email that already started one", async () => {
       const first = await signupClan(db.db, valid);
-      const verification = await issueVerification(db.db, first.billing.email);
-      await verifyEmail(db.db, verification.token);
+      const user = await verifyCredentials(db.db, "owner@example.com", first.temporaryPassword);
+      await activateOwnerOnFirstLogin(db.db, user);
       const before = await counts();
 
       await expect(
@@ -209,7 +247,7 @@ for (const backend of backends) {
           admin_name: "Grace",
         })
       ).rejects.toMatchObject({ status: 409 });
-      await expect(signupClan(db.db, { ...valid, password: "short" })).rejects.toMatchObject({
+      await expect(signupClan(db.db, { ...valid, billing_email: null })).rejects.toMatchObject({
         status: 400,
       });
       await expect(signupClan(db.db, { ...valid, clan_name: "  " })).rejects.toMatchObject({
@@ -243,7 +281,7 @@ for (const backend of backends) {
       expect(await counts()).toEqual(before);
     });
 
-    it("rolls back the clan, billing identity, and admin when insertion fails", async () => {
+    it("rolls back the clan, billing identity, admin, modules, and roles when insertion fails", async () => {
       const before = await counts();
       const rejectingDb = {
         ...db,

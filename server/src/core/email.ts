@@ -78,19 +78,6 @@ You'll get a separate email with a temporary password for your first sign-in.`,
   });
 }
 
-export async function sendVerificationEmail(db: DbClient, to: string, token: string): Promise<void> {
-  const base = (await siteUrl(db)).replace(/\/$/, "");
-  await sendEmail(db, {
-    to,
-    subject: "Verify your Clanboard email",
-    text: `Confirm your clan's billing email to start your trial:
-
-${base}/verify-email?token=${encodeURIComponent(token)}
-
-The link expires in 24 hours.`,
-  });
-}
-
 export async function sendInviteEmail(
   db: DbClient,
   to: string,

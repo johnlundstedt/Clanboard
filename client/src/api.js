@@ -53,6 +53,7 @@ async function req(path, options = {}) {
     if (errorBody?.upgrade_path) err.upgrade_path = errorBody.upgrade_path;
     if (typeof errorBody?.field === "string") err.field = errorBody.field;
     if (typeof errorBody?.code === "string") err.code = errorBody.code;
+    if (Array.isArray(errorBody?.errors)) err.errors = errorBody.errors;
     throw err;
   }
   if (res.status === 204) return null;
@@ -82,14 +83,12 @@ export const setPassword = (currentPassword, newPassword) =>
     method: "POST",
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
-export const resendVerification = (email) =>
-  req("/auth/signup/resend", { method: "POST", body: JSON.stringify({ email }) });
-export const verifyEmail = (token) =>
-  req("/auth/signup/verify", { method: "POST", body: JSON.stringify({ token }) });
 export const signup = (details) =>
   req("/auth/signup", { method: "POST", body: JSON.stringify(details) });
 export const acceptInvite = (details) =>
   req("/auth/invites/accept", { method: "POST", body: JSON.stringify(details) });
+export const completeOnboarding = (details) =>
+  req("/onboarding/complete", { method: "POST", body: JSON.stringify(details) });
 export const startCheckout = (plan) =>
   req("/auth/billing/checkout", { method: "POST", body: JSON.stringify({ plan }) });
 export const openBillingPortal = () =>

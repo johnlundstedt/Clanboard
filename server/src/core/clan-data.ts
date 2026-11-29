@@ -220,7 +220,7 @@ export async function operatorAnonymizeClan(db: DbClient, clanId: number, input:
   `);
   await db.run(sql`
     UPDATE ${sql.identifier("billing_identities")}
-    SET email = ${`anonymized-${clanId}@invalid.local`}, verification_token_hash = NULL,
+    SET email = ${`anonymized-${clanId}@invalid.local`},
         stripe_customer_id = NULL, stripe_subscription_id = NULL
     WHERE clan_id = ${clanId}
   `);

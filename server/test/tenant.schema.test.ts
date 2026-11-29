@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { applyMigrationStatements } from "../src/core/migrations.js";
-import { ensureTenantSchema, preflightEmailIdentity } from "../src/core/tenant-migration.js";
+import {
+  ensureTenantSchema,
+  ONBOARDING_BACKFILL_SETTING,
+  preflightEmailIdentity,
+} from "../src/core/tenant-migration.js";
 import { D1_SCHEMA } from "../src/db/d1-schema.js";
 import * as s from "../src/schema.js";
 import { closeD1, makeD1Database, makeSqliteDatabase, type TestDatabase } from "./helpers/db.js";
@@ -161,6 +165,79 @@ for (const backend of backends) {
       expect(defaultClan.operational_status).toBe("active");
       expect(defaultClan.billing_status).toBe("active");
       expect(defaultClan.status_reason).toBeNull();
+    });
+
+    it("uses the onboarding schema without verification token columns", async () => {
+      const clanColumns = await db.queryAll("PRAGMA table_info(clans)");
+      const billingColumns = await db.queryAll("PRAGMA table_info(billing_identities)");
+      const clanNames = clanColumns.map((column) => String(column.name));
+      const billingNames = billingColumns.map((column) => String(column.name));
+
+      expect(clanNames).toContain("onboarding_completed_at");
+      expect(billingNames).not.toContain("verification_token_hash");
+      expect(billingNames).not.toContain("verification_expires_at");
+    });
+
+    it("backfills legacy onboarding state once without consuming new clans", async () => {
+      await db.db
+        .delete(s.settings)
+        .where(and(eq(s.settings.clanId, 1), eq(s.settings.key, ONBOARDING_BACKFILL_SETTING)))
+        .run();
+      await db.db
+        .update(s.clans)
+        .set({ onboardingCompletedAt: null })
+        .where(eq(s.clans.id, 1))
+        .run();
+      await db.db.insert(s.clans).values({ id: 2, name: "Existing clan" }).run();
+      await db.db
+        .insert(s.billingIdentities)
+        .values([
+          { email: "legacy@example.com", clanId: 1 },
+          {
+            email: "verified@example.com",
+            clanId: 2,
+            verifiedAt: "2026-01-01 00:00:00",
+            trialStartedAt: "2026-01-01 00:00:00",
+            trialEndsAt: "2026-01-31 00:00:00",
+          },
+          {
+            email: "trialed@example.com",
+            clanId: 2,
+            trialStartedAt: "2026-02-01 00:00:00",
+            trialEndsAt: "2026-03-01 00:00:00",
+          },
+        ])
+        .run();
+
+      await ensureTenantSchema(db.raw);
+
+      const clansAfter = await db.db.select().from(s.clans).orderBy(s.clans.id).all();
+      const identitiesAfter = await db.db.select().from(s.billingIdentities).all();
+      const legacyIdentity = identitiesAfter.find((row) => row.email === "legacy@example.com");
+      const verifiedIdentity = identitiesAfter.find((row) => row.email === "verified@example.com");
+      const trialedIdentity = identitiesAfter.find((row) => row.email === "trialed@example.com");
+      expect(clansAfter).toHaveLength(2);
+      expect(clansAfter.every((clan) => !!clan.onboardingCompletedAt)).toBe(true);
+      expect(legacyIdentity?.verifiedAt).toBeTruthy();
+      expect(legacyIdentity?.trialStartedAt).toBeTruthy();
+      expect(legacyIdentity?.trialEndsAt).toBeTruthy();
+      expect(verifiedIdentity).toMatchObject({
+        verifiedAt: "2026-01-01 00:00:00",
+        trialStartedAt: "2026-01-01 00:00:00",
+        trialEndsAt: "2026-01-31 00:00:00",
+      });
+      expect(trialedIdentity?.verifiedAt).toBeTruthy();
+      expect(trialedIdentity?.trialStartedAt).toBe("2026-02-01 00:00:00");
+      expect(trialedIdentity?.trialEndsAt).toBe("2026-03-01 00:00:00");
+
+      await db.db.insert(s.clans).values({ id: 3, name: "New clan" }).run();
+      await ensureTenantSchema(db.raw);
+      await ensureTenantSchema(db.raw);
+
+      const clansAgain = await db.db.select().from(s.clans).orderBy(s.clans.id).all();
+      expect(clansAgain[0].onboardingCompletedAt).toBe(clansAfter[0].onboardingCompletedAt);
+      expect(clansAgain[1].onboardingCompletedAt).toBe(clansAfter[1].onboardingCompletedAt);
+      expect(clansAgain[2].onboardingCompletedAt).toBeNull();
     });
 
     it("reapplying the tenant migration leaves the defaults unchanged", async () => {

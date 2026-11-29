@@ -12,15 +12,14 @@ assert.deepEqual(
     read_only: true,
     billing_status: "active",
     read_only_reason: "unverified",
-    message: "Verify your email.",
+    message: "Clan is unavailable.",
     billing_email: "owner@example.com",
     upgrade_path: "verify_email",
   }),
   {
-    title: "Verify your email",
-    message: "Verify your email.",
+    title: "Clan suspended",
+    message: "Clan is unavailable.",
     urgent: true,
-    showResend: true,
     needsBilling: false,
     canSelfManageBilling: false,
   }

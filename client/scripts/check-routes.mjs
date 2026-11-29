@@ -11,6 +11,7 @@ const cases = [
   ["/", "", { view: "home", token: null }],
   ["/login", "", { view: "login", token: null }],
   ["/signup", "", { view: "signup", token: null }],
+  ["/onboarding", "", { view: "onboarding", token: null }],
   ["/invite", "?token=abc123", { view: "invite", token: "abc123" }],
   ["/kiosk", "", { view: "kiosk", pair: false, token: null }],
   ["/kiosk/pair", "", { view: "kiosk", pair: true, token: null }],

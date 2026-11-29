@@ -4,13 +4,15 @@ import { getClanAccess, readOnlyMessage, type BillingStatus, type OperationalSta
 import type { DbClient } from "./db.js";
 import type { ImpersonationPayload } from "./impersonation.js";
 import { getSetting } from "./db.js";
-import { clans, modules, roleModules, users } from "../schema.js";
+import { getConfig } from "./config.js";
+import { billingIdentities, clans, modules, roleModules, users } from "../schema.js";
 import { badRequest, notFound, unauthorized } from "./errors.js";
 import { HttpError } from "./errors.js";
 import { memberCapabilities, type LoggedInUser } from "./caps.js";
 import { memberModuleOverrides } from "./members.js";
 import { normalizeEmail } from "./email-address.js";
 import { normalizeSpeechRate } from "./speech.js";
+import { getClanOwner } from "./ownership.js";
 
 const SALT_ROUNDS = 10;
 
@@ -232,6 +234,62 @@ export async function verifyCredentials(
   };
 }
 
+type BatchDbClient = DbClient & { batch: (queries: unknown[]) => Promise<unknown> };
+
+function hasBatch(db: DbClient): db is BatchDbClient {
+  return typeof (db as unknown as { batch?: unknown }).batch === "function";
+}
+
+export async function activateOwnerOnFirstLogin(
+  db: DbClient,
+  user: Pick<AuthUserRow, "email" | "clan_id" | "is_admin">
+): Promise<void> {
+  if (!user.is_admin) return;
+  const email = normalizeEmail(user.email);
+  if (!email) return;
+  const clanId = user.clan_id ?? 1;
+  const identity = await db
+    .select({
+      id: billingIdentities.id,
+      verifiedAt: billingIdentities.verifiedAt,
+      trialStartedAt: billingIdentities.trialStartedAt,
+      trialEndsAt: billingIdentities.trialEndsAt,
+    })
+    .from(billingIdentities)
+    .where(and(eq(billingIdentities.clanId, clanId), eq(billingIdentities.email, email)))
+    .get();
+  if (!identity || identity.verifiedAt) return;
+
+  const verifiedAt = new Date().toISOString();
+  const trialEndsAt = new Date(Date.now() + getConfig().trialDays * 24 * 60 * 60 * 1000).toISOString();
+  const identityValues = {
+    verifiedAt,
+    trialStartedAt: identity.trialStartedAt ?? verifiedAt,
+    trialEndsAt: identity.trialEndsAt ?? trialEndsAt,
+  };
+  const clanValues = {
+    billingStatus: "trialing",
+    billingStatusChangedAt: verifiedAt,
+    updatedAt: verifiedAt,
+  };
+
+  if (hasBatch(db)) {
+    await db.batch([
+      db.update(billingIdentities).set(identityValues).where(eq(billingIdentities.id, identity.id)),
+      db.update(clans).set(clanValues).where(eq(clans.id, clanId)),
+    ]);
+    return;
+  }
+  const transactional = db as DbClient & {
+    transaction?: (fn: (tx: DbClient) => void) => void;
+  };
+  if (!transactional.transaction) throw new HttpError(500, "Activation transactions are unavailable");
+  transactional.transaction((tx) => {
+    tx.update(billingIdentities).set(identityValues).where(eq(billingIdentities.id, identity.id)).run();
+    tx.update(clans).set(clanValues).where(eq(clans.id, clanId)).run();
+  });
+}
+
 // Resolved module names a member can access. Precedence matches db.js exactly:
 // global disabled always wins; dashboard locked on; admin only for admins;
 // per-member override beats the role's grants, which beat global enabled; a
@@ -304,6 +362,7 @@ export interface MePayload extends PublicUser {
   enabled_modules: string[];
   caps: Record<string, Record<string, boolean>>;
   clan_status: ClanStatusPayload;
+  onboarding_required: boolean;
   impersonation?: ImpersonationPayload | null;
 }
 
@@ -372,6 +431,16 @@ export async function getMePayload(
     getClanAccess(db, clanId),
     db.select().from(clans).where(eq(clans.id, clanId)).get(),
   ]);
+  const owner =
+    !impersonation && !user.is_kiosk && !user.system_account && user.is_admin
+      ? await getClanOwner(db, clanId)
+      : null;
+  const onboardingRequired = !!(
+    clan &&
+    !clan.onboardingCompletedAt &&
+    owner &&
+    owner.id === user.id
+  );
   return {
     ...(publicUser(user) as PublicUser),
     family_name: (await getSetting(db, "family_name", clanId)) || "Clanboard",
@@ -398,9 +467,10 @@ export async function getMePayload(
           : access.readOnlyReason === "trial_expired" ||
               access.readOnlyReason === "billing_status"
             ? "checkout"
-            : access.readOnly
-              ? "contact_support"
-              : null,
+        : access.readOnly
+          ? "contact_support"
+          : null,
     },
+    onboarding_required: onboardingRequired,
   };
 }

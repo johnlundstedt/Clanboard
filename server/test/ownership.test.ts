@@ -62,13 +62,11 @@ for (const backend of backends) {
         clan_name: "Alpha",
         billing_email: "alice@example.com",
         admin_name: "Alice",
-        password: "Strong!Pass1",
       });
       const gamma = await signupClan(db.db, {
         clan_name: "Gamma",
         billing_email: "gina@example.com",
         admin_name: "Gina",
-        password: "Strong!Pass1",
       });
       let bob: { id: number } | null = null;
       if (withSecondAdmin) {

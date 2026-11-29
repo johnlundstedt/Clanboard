@@ -6,6 +6,8 @@ import {
   type MigratableDatabase,
 } from "./migrations.js";
 
+export const ONBOARDING_BACKFILL_SETTING = "system.onboarding_backfill_v1";
+
 const TENANT_TABLE_SQL = `
 CREATE TABLE \`clans\` (
   \`id\` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -28,6 +30,7 @@ ALTER TABLE \`clans\` ADD \`price_overridden\` integer DEFAULT false NOT NULL;
 ALTER TABLE \`clans\` ADD \`member_quota\` integer;
 ALTER TABLE \`clans\` ADD \`calendar_quota\` integer;
 ALTER TABLE \`clans\` ADD \`upload_quota\` integer;
+ALTER TABLE \`clans\` ADD \`onboarding_completed_at\` text;
 ALTER TABLE \`clans\` ADD \`anonymized_at\` text;
 ALTER TABLE \`clans\` ADD \`deleted_at\` text;
 ALTER TABLE \`billing_identities\` ADD \`stripe_subscription_id\` text;
@@ -54,8 +57,6 @@ CREATE TABLE \`billing_identities\` (
   \`email\` text NOT NULL,
   \`clan_id\` integer NOT NULL,
   \`verified_at\` text,
-  \`verification_token_hash\` text,
-  \`verification_expires_at\` text,
   \`trial_started_at\` text,
   \`trial_ends_at\` text,
   \`stripe_customer_id\` text,
@@ -372,6 +373,57 @@ async function migrateEmailIdentity(db: MigratableDatabase): Promise<void> {
   );
 }
 
+function toSqliteTimestamp(date: Date): string {
+  return date.toISOString().replace("T", " ").slice(0, 19);
+}
+
+async function migrateOnboardingState(db: MigratableDatabase): Promise<void> {
+  if (!(await tableExists(db, "clans"))) return;
+  if (!(await tableExists(db, "billing_identities"))) return;
+  if (!(await tableExists(db, "settings"))) return;
+  if (!(await columnExists(db, "clans", "onboarding_completed_at"))) return;
+  if (!(await columnExists(db, "settings", "clan_id"))) return;
+  if (!(await columnExists(db, "settings", "key"))) return;
+  if (!(await columnExists(db, "settings", "value"))) return;
+
+  const markers = await allRows(
+    db,
+    "SELECT `value` FROM `settings` WHERE `clan_id` = 1 AND `key` = ?",
+    ONBOARDING_BACKFILL_SETTING
+  );
+  if (markers.length) return;
+
+  const now = toSqliteTimestamp(new Date());
+  const trialEndsAt = toSqliteTimestamp(
+    new Date(Date.now() + getConfig().trialDays * 24 * 60 * 60 * 1000)
+  );
+  await run(
+    db,
+    `UPDATE \`clans\`
+        SET \`onboarding_completed_at\` = ?, \`updated_at\` = ?
+      WHERE \`onboarding_completed_at\` IS NULL`,
+    now,
+    now
+  );
+  await run(
+    db,
+    `UPDATE \`billing_identities\`
+        SET \`verified_at\` = ?,
+            \`trial_started_at\` = COALESCE(\`trial_started_at\`, ?),
+            \`trial_ends_at\` = COALESCE(\`trial_ends_at\`, ?)
+      WHERE \`verified_at\` IS NULL`,
+    now,
+    now,
+    trialEndsAt
+  );
+  await run(
+    db,
+    `INSERT OR REPLACE INTO \`settings\` (\`clan_id\`, \`key\`, \`value\`) VALUES (1, ?, ?)`,
+    ONBOARDING_BACKFILL_SETTING,
+    now
+  );
+}
+
 async function hasSingleColumnUniqueIndex(
   db: MigratableDatabase,
   table: string,
@@ -452,7 +504,7 @@ export async function ensureTenantSchema(db: MigratableDatabase): Promise<void> 
     config.trialDays,
     config.quotas.members,
     config.quotas.calendars,
-    config.quotas.uploadBytes
+     config.quotas.uploadBytes
   );
 
   await run(db, "PRAGMA foreign_keys = OFF");
@@ -485,4 +537,5 @@ export async function ensureTenantSchema(db: MigratableDatabase): Promise<void> 
   ]) {
     await run(db, `UPDATE \`${table}\` SET \`clan_id\` = 1 WHERE \`clan_id\` IS NULL`);
   }
+  await migrateOnboardingState(db);
 }
