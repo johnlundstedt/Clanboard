@@ -19,7 +19,6 @@ const backends = [
 const now = "2026-01-02T03:04:05.000Z";
 const details = {
   clan_name: "Smiths",
-  slug: "smiths",
   billing_email: "owner@example.com",
   admin_name: "Ada",
   password: "Strong!Pass1",
@@ -159,12 +158,13 @@ for (const backend of backends) {
       });
 
       expect(summary).toMatchObject({
-        clan: { id: clanId, name: "Smiths", slug: "smiths" },
+        clan: { id: clanId, name: "Smiths" },
         owner: { name: "Ada", email: "owner@example.com" },
         support_note: "support note",
         provider_ids: { customer_id: "cus_screen_1", subscription_id: "sub_screen_1" },
       });
       expect(summary.invoices).toHaveLength(1);
+      expect(summary.clan).not.toHaveProperty("slug");
       expect(JSON.stringify(summary)).not.toContain("sk_test_secret");
       expect(JSON.stringify(summary)).not.toContain("whsec_test_secret");
     });

@@ -45,7 +45,14 @@ for (const backend of backends) {
     async function addAdmin(clanId: number, name: string, email: string, loginEnabled = true) {
       return db.db
         .insert(users)
-        .values({ clanId, name, email, isAdmin: true, loginEnabled })
+        .values({
+          clanId,
+          name,
+          email,
+          isAdmin: true,
+          loginEnabled,
+          passwordHash: loginEnabled ? "hash" : null,
+        })
         .returning()
         .get();
     }
@@ -53,14 +60,12 @@ for (const backend of backends) {
     async function setup(withSecondAdmin = false) {
       const alpha = await signupClan(db.db, {
         clan_name: "Alpha",
-        slug: "alpha",
         billing_email: "alice@example.com",
         admin_name: "Alice",
         password: "Strong!Pass1",
       });
       const gamma = await signupClan(db.db, {
         clan_name: "Gamma",
-        slug: "gamma",
         billing_email: "gina@example.com",
         admin_name: "Gina",
         password: "Strong!Pass1",
@@ -94,15 +99,21 @@ for (const backend of backends) {
         billing_email: "bob@example.com",
         previous_owner: { id: aliceId },
       });
-      expect(await getClanOwner(db.db, alphaId)).toMatchObject({ id: bobId, name: "Bob" });
+      expect(await getClanOwner(db.db, alphaId)).toMatchObject({
+        id: bobId,
+        name: "Bob",
+        email: "bob@example.com",
+      });
       const identity = await db.db
         .select()
         .from(billingIdentities)
         .where(eq(billingIdentities.clanId, alphaId))
         .get();
       expect(identity?.email).toBe("bob@example.com");
+      const newOwner = await db.db.select().from(users).where(eq(users.id, bobId)).get();
+      expect(newOwner?.email).toBe("bob@example.com");
       const oldOwner = await db.db.select().from(users).where(eq(users.id, aliceId)).get();
-      expect(oldOwner).toMatchObject({ isAdmin: true, name: "Alice" });
+      expect(oldOwner).toMatchObject({ isAdmin: true, name: "Alice", email: "alice@example.com" });
       const audit = await db.db.select().from(auditEntries).get();
       expect(audit).toMatchObject({
         clanId: alphaId,
@@ -129,6 +140,51 @@ for (const backend of backends) {
       await expect(
         transferClanOwnership(db.db, alphaId, aliceId, { actorUserId: aliceId })
       ).rejects.toThrow(/already/i);
+
+      const [locked] = await db.db
+        .insert(users)
+        .values({
+          clanId: alphaId,
+          name: "Locked",
+          email: "locked@example.com",
+          isAdmin: true,
+          loginEnabled: true,
+          passwordHash: "hash",
+          locked: true,
+        })
+        .returning()
+        .all();
+      const [noPassword] = await db.db
+        .insert(users)
+        .values({
+          clanId: alphaId,
+          name: "No Password",
+          email: "nopass@example.com",
+          isAdmin: true,
+          loginEnabled: true,
+        })
+        .returning()
+        .all();
+      const [noEmail] = await db.db
+        .insert(users)
+        .values({
+          clanId: alphaId,
+          name: "No Email",
+          isAdmin: true,
+          loginEnabled: true,
+          passwordHash: "hash",
+        })
+        .returning()
+        .all();
+      await expect(
+        transferClanOwnership(db.db, alphaId, locked!.id, { actorUserId: aliceId })
+      ).rejects.toThrow(/active admin/i);
+      await expect(
+        transferClanOwnership(db.db, alphaId, noPassword!.id, { actorUserId: aliceId })
+      ).rejects.toThrow(/active admin/i);
+      await expect(
+        transferClanOwnership(db.db, alphaId, noEmail!.id, { actorUserId: aliceId })
+      ).rejects.toThrow(/email/i);
     });
 
     it("lists only active admins in the clan as transfer targets", async () => {

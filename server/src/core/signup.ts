@@ -1,30 +1,28 @@
 import { and, eq, sql } from "drizzle-orm";
-import { hashPassword, publicUser, validateNewPassword, type PublicUser, type AuthUserRow } from "./auth.js";
-import { assertSlugAvailable, validateSlug } from "./clans.js";
+import { hashPassword, publicUser, validateNewPassword, type PublicUser } from "./auth.js";
+import { normalizeEmail } from "./email-address.js";
 import { getConfig } from "./config.js";
-import type { DbClient } from "./db.js";
+import { DEFAULT_MODULE_NAMES, type DbClient } from "./db.js";
 import { badRequest, HttpError, notFound } from "./errors.js";
 import { getPricingConfig } from "./pricing.js";
 import { hashToken, isExpired, randomToken } from "./tokens.js";
-import { billingIdentities, clans, users } from "../schema.js";
+import { billingIdentities, clans, modules, users } from "../schema.js";
 import { assertContentAllowed } from "./moderation.js";
 
 export interface SignupInput {
   clan_name?: unknown;
-  slug?: unknown;
   billing_email?: unknown;
   admin_name?: unknown;
   password?: unknown;
 }
 
 export interface SignupResult {
-  clan: { id: number; slug: string; name: string };
+  clan: { id: number; name: string };
   billing: { id: number; email: string; clanId: number };
   admin: PublicUser;
 }
 
 interface SignupValues {
-  slug: string;
   clanName: string;
   email: string;
   adminName: string;
@@ -43,11 +41,8 @@ function hasBatch(db: DbClient): db is BatchClient {
 }
 
 export function normalizeBillingEmail(value: unknown): string {
-  if (typeof value !== "string") throw badRequest("Billing email is required");
-  const email = value.trim().toLowerCase();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw badRequest("Invalid billing email");
-  }
+  const email = normalizeEmail(value);
+  if (!email) throw badRequest("Invalid billing email");
   return email;
 }
 
@@ -66,7 +61,6 @@ async function validateSignup(db: DbClient, body: SignupInput) {
   if (passwordError) throw badRequest(passwordError);
 
   return {
-    slug: validateSlug(body.slug),
     clanName: body.clan_name.trim().slice(0, 80),
     email: normalizeBillingEmail(body.billing_email),
     adminName: body.admin_name.trim().slice(0, 80),
@@ -100,57 +94,81 @@ async function assertTrialEligible(db: DbClient, email: string) {
   throw new HttpError(409, "That billing email is already registered");
 }
 
-function toPublicAdmin(row: Record<string, unknown>): PublicUser {
-  const authRow: AuthUserRow = {
-    id: row.id as number,
-    clan_id: (row.clanId as number | null) ?? null,
-    name: row.name as string,
-    photo_url: (row.photoUrl as string | null) ?? null,
-    birthday: (row.birthday as string | null) ?? null,
-    gender: (row.gender as string | null) ?? null,
-    role_id: (row.roleId as number | null) ?? null,
-    nav_scope: (row.navScope as string) ?? "all",
-    theme: (row.theme as string) ?? "system",
-    is_admin: (row.isAdmin as boolean | number) ?? false,
-    is_kiosk: (row.isKiosk as boolean | number) ?? false,
-    system_account: (row.systemAccount as boolean | number) ?? false,
-    password_hash: null,
-    email: (row.email as string | null) ?? null,
-    login_enabled: (row.loginEnabled as boolean | number) ?? false,
-    failed_attempts: (row.failedAttempts as number) ?? 0,
-    locked: (row.locked as boolean | number) ?? false,
-    must_change_password: (row.mustChangePassword as boolean | number) ?? false,
-  };
-  const admin = publicUser(authRow);
-  if (!admin) throw new HttpError(500, "Signup did not create an admin");
-  return admin;
+async function assertOwnerEmailAvailable(db: DbClient, email: string) {
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email))
+    .get();
+  if (existing) throw new HttpError(409, "That email is already registered");
 }
 
 async function loadResult(db: DbClient, values: SignupValues): Promise<SignupResult> {
-  const clan = await db.select().from(clans).where(eq(clans.slug, values.slug)).get();
-  const billing = await db
-    .select()
+  const row = await db
+    .select({
+      clanId: clans.id,
+      clanName: clans.name,
+      billingId: billingIdentities.id,
+      billingEmail: billingIdentities.email,
+      billingClanId: billingIdentities.clanId,
+      adminId: users.id,
+      adminClanId: users.clanId,
+      adminName: users.name,
+      adminPhotoUrl: users.photoUrl,
+      adminBirthday: users.birthday,
+      adminGender: users.gender,
+      adminRoleId: users.roleId,
+      adminNavScope: users.navScope,
+      adminTheme: users.theme,
+      adminIsAdmin: users.isAdmin,
+      adminIsKiosk: users.isKiosk,
+      adminSystemAccount: users.systemAccount,
+      adminPasswordHash: users.passwordHash,
+      adminEmail: users.email,
+      adminLoginEnabled: users.loginEnabled,
+      adminFailedAttempts: users.failedAttempts,
+      adminLocked: users.locked,
+      adminMustChangePassword: users.mustChangePassword,
+    })
     .from(billingIdentities)
-    .where(eq(billingIdentities.email, values.email))
+    .innerJoin(clans, eq(clans.id, billingIdentities.clanId))
+    .innerJoin(users, eq(users.clanId, clans.id))
+    .where(and(eq(billingIdentities.email, values.email), eq(users.email, values.email)))
     .get();
-  const adminRow = await db
-    .select()
-    .from(users)
-    .where(and(eq(users.clanId, clan!.id), eq(users.email, values.email)))
-    .get();
+  if (!row) throw new HttpError(500, "Signup did not persist a complete clan");
+  const admin = publicUser({
+    id: row.adminId,
+    clan_id: row.adminClanId,
+    name: row.adminName,
+    photo_url: row.adminPhotoUrl,
+    birthday: row.adminBirthday,
+    gender: row.adminGender,
+    role_id: row.adminRoleId,
+    nav_scope: row.adminNavScope,
+    theme: row.adminTheme,
+    is_admin: row.adminIsAdmin,
+    is_kiosk: row.adminIsKiosk,
+    system_account: row.adminSystemAccount,
+    password_hash: row.adminPasswordHash,
+    email: row.adminEmail,
+    login_enabled: row.adminLoginEnabled,
+    failed_attempts: row.adminFailedAttempts,
+    locked: row.adminLocked,
+    must_change_password: row.adminMustChangePassword,
+  });
+  if (!admin) throw new HttpError(500, "Signup did not create an admin");
   return {
-    clan: { id: clan!.id, slug: clan!.slug, name: clan!.name },
-    billing: { id: billing!.id, email: billing!.email, clanId: billing!.clanId },
-    admin: toPublicAdmin(adminRow as unknown as Record<string, unknown>),
+    clan: { id: row.clanId, name: row.clanName },
+    billing: { id: row.billingId, email: row.billingEmail, clanId: row.billingClanId },
+    admin,
   };
 }
 
-function insertWithReturning(db: DbClient, values: SignupValues): SignupResult {
+function insertWithReturning(db: DbClient, values: SignupValues): void {
   const sync = db as any;
   const clan = sync
     .insert(clans)
     .values({
-      slug: values.slug,
       name: values.clanName,
       operationalStatus: "active",
       billingStatus: "trialing",
@@ -162,13 +180,16 @@ function insertWithReturning(db: DbClient, values: SignupValues): SignupResult {
     .get();
   const billing = sync
     .insert(billingIdentities)
-    .values({ email: values.email, clanId: clan.id })
+    .values({
+      email: values.email,
+      clanId: sql`(SELECT id FROM ${clans} ORDER BY id DESC LIMIT 1)`,
+    })
     .returning()
     .get();
-  const admin = sync
+  sync
     .insert(users)
     .values({
-      clanId: clan.id,
+      clanId: billing.clanId,
       name: values.adminName,
       email: values.email,
       passwordHash: values.passwordHash,
@@ -178,18 +199,20 @@ function insertWithReturning(db: DbClient, values: SignupValues): SignupResult {
     })
     .returning()
     .get();
-  return {
-    clan: { id: clan.id, slug: clan.slug, name: clan.name },
-    billing: { id: billing.id, email: billing.email, clanId: billing.clanId },
-    admin: toPublicAdmin(admin),
-  };
+  sync
+    .insert(modules)
+    .values(
+      DEFAULT_MODULE_NAMES.map((name) => ({ clanId: clan.id, name, enabled: true }))
+    )
+    .onConflictDoNothing()
+    .run();
 }
 
 async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<SignupResult> {
-  const clanId = sql`(SELECT id FROM ${clans} WHERE ${clans.slug} = ${values.slug})`;
+  const clanId = sql`(SELECT id FROM ${clans} ORDER BY id DESC LIMIT 1)`;
+  const billingClanId = sql`(SELECT clan_id FROM ${billingIdentities} WHERE ${billingIdentities.email} = ${values.email})`;
   await db.batch([
     db.insert(clans).values({
-      slug: values.slug,
       name: values.clanName,
       operationalStatus: "active",
       billingStatus: "trialing",
@@ -199,7 +222,7 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
     }),
     db.insert(billingIdentities).values({ email: values.email, clanId }),
     db.insert(users).values({
-      clanId,
+      clanId: billingClanId,
       name: values.adminName,
       email: values.email,
       passwordHash: values.passwordHash,
@@ -207,17 +230,22 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
       loginEnabled: true,
       mustChangePassword: false,
     }),
+    db
+      .insert(modules)
+      .values(
+        DEFAULT_MODULE_NAMES.map((name) => ({ clanId, name, enabled: true }))
+      )
+      .onConflictDoNothing(),
   ]);
   return loadResult(db, values);
 }
 
 export async function signupClan(db: DbClient, body: SignupInput): Promise<SignupResult> {
   const validated = await validateSignup(db, body);
-  const slug = await assertSlugAvailable(db, validated.slug);
   await assertTrialEligible(db, validated.email);
+  await assertOwnerEmailAvailable(db, validated.email);
   const pricing = await getPricingConfig(db);
   const values: SignupValues = {
-    slug,
     clanName: validated.clanName,
     email: validated.email,
     adminName: validated.adminName,
@@ -230,10 +258,11 @@ export async function signupClan(db: DbClient, body: SignupInput): Promise<Signu
   if (hasBatch(db)) return insertWithBatch(db, values);
 
   const transactional = db as DbClient & {
-    transaction?: (fn: (tx: DbClient) => SignupResult) => SignupResult;
+    transaction?: (fn: (tx: DbClient) => void) => void;
   };
   if (!transactional.transaction) throw new HttpError(500, "Signup transactions are unavailable");
-  return transactional.transaction((tx) => insertWithReturning(tx, values));
+  transactional.transaction((tx) => insertWithReturning(tx, values));
+  return loadResult(db, values);
 }
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;

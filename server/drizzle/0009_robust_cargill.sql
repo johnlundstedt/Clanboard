@@ -1,18 +1,16 @@
 CREATE TABLE `clans` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
-	`slug` text NOT NULL,
 	`name` text NOT NULL,
 	`created_at` text DEFAULT (datetime('now')) NOT NULL,
 	`updated_at` text DEFAULT (datetime('now')) NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `clans_slug_unique` ON `clans` (`slug`);--> statement-breakpoint
-INSERT OR IGNORE INTO `clans` (`id`, `slug`, `name`, `created_at`, `updated_at`) VALUES (1, 'default', 'My Clan', datetime('now'), datetime('now'));--> statement-breakpoint
+INSERT OR IGNORE INTO `clans` (`id`, `name`, `created_at`, `updated_at`) VALUES (1, 'My Clan', datetime('now'), datetime('now'));--> statement-breakpoint
 CREATE TABLE `pricing_config` (
 	`id` integer PRIMARY KEY NOT NULL,
 	`currency` text DEFAULT 'usd' NOT NULL,
-	`monthly_price` integer DEFAULT 1200 NOT NULL,
-	`yearly_price` integer DEFAULT 12000 NOT NULL,
+	`monthly_price` integer DEFAULT 500 NOT NULL,
+	`yearly_price` integer DEFAULT 5000 NOT NULL,
 	`trial_days` integer DEFAULT 30 NOT NULL,
 	`member_quota` integer DEFAULT 10 NOT NULL,
 	`calendar_quota` integer DEFAULT 5 NOT NULL,

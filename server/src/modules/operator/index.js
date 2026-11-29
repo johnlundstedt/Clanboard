@@ -168,7 +168,7 @@ app.get("/audit", (c) =>
 );
 
 app.get("/clans/:clanId", (c) =>
-  respond(c, () => getOperatorClanDetail(getDb(c), numParam(c, "clanId")))
+  respond(c, () => getOperatorClanDetail(getDb(c), operator(c).id, clanId(c)))
 );
 
 app.get("/clans/:clanId/lifecycle", (c) =>

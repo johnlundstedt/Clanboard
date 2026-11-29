@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import * as s from "../src/schema.js";
 import * as admin from "../src/core/admin.js";
+import { setSetting } from "../src/core/db.js";
 import { verifyPassword } from "../src/core/auth.js";
 import { ROLE_CAPABILITIES } from "../src/core/role-caps.js";
 import {
@@ -121,6 +122,7 @@ for (const backend of backends) {
         expect(settings.weather_units).toBe("metric");
         expect(settings.tasks_enable_categories).toBe(true);
         expect(settings.holiday_lookahead_days).toBe(45);
+        expect(settings.speech_rate).toBe(1);
       });
 
       it("round-trips household settings and flag toggles", async () => {
@@ -161,6 +163,28 @@ for (const backend of backends) {
         await admin.updateAdminSettings(db.db, { holiday_lookahead_days: 0 });
         settings = await admin.getAdminSettings(db.db);
         expect(settings.holiday_lookahead_days).toBe(1);
+      });
+
+      it("round-trips speech rate and falls back on bad stored values", async () => {
+        await admin.updateAdminSettings(db.db, { speech_rate: 0.75 });
+        let settings = await admin.getAdminSettings(db.db);
+        expect(settings.speech_rate).toBe(0.75);
+
+        await admin.updateAdminSettings(db.db, { speech_rate: 2 });
+        settings = await admin.getAdminSettings(db.db);
+        expect(settings.speech_rate).toBe(1.5);
+
+        await admin.updateAdminSettings(db.db, { speech_rate: 0.1 });
+        settings = await admin.getAdminSettings(db.db);
+        expect(settings.speech_rate).toBe(0.5);
+
+        await admin.updateAdminSettings(db.db, { speech_rate: "fast" as unknown as number });
+        settings = await admin.getAdminSettings(db.db);
+        expect(settings.speech_rate).toBe(1);
+
+        await setSetting(db.db, "speech_rate", "9", 1);
+        settings = await admin.getAdminSettings(db.db);
+        expect(settings.speech_rate).toBe(1);
       });
     });
 

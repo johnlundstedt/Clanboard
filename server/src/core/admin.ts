@@ -2,7 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { getSetting, setSetting } from "./db.js";
 import { auditEntries, clans, membersRoles, modules, roleModules, taskAssignees, userModules, users } from "../schema.js";
-import { badRequest, notFound } from "./errors.js";
+import { badRequest, HttpError, notFound } from "./errors.js";
+import { normalizeEmail } from "./email-address.js";
 import { publicUser, hashPassword, validateNewPassword, generateTemporaryPassword, normalizeTheme, resetPassword, type AuthUserRow } from "./auth.js";
 import { emailConfigured, sendTemporaryPasswordEmail, sendWelcomeEmail } from "./email.js";
 import { ROLE_CAPABILITIES } from "./role-caps.js";
@@ -14,6 +15,7 @@ import {
 } from "./members.js";
 import { DEFAULT_HOLIDAY_LOOKAHEAD_DAYS } from "./holidays.js";
 import { assertContentAllowed } from "./moderation.js";
+import { clampSpeechRate, normalizeSpeechRate } from "./speech.js";
 import { assertAnotherAdminRemains, getClanOwner, syncClanOwnerEmail } from "./ownership.js";
 
 export { getRole, listRoleGrants, roleWithGrants } from "./members.js";
@@ -205,6 +207,7 @@ export interface AdminSettings {
   email_configured: boolean;
   site_url: string | null;
   holiday_lookahead_days: number;
+  speech_rate: number;
 }
 
 export async function getAdminSettings(db: DbClient, clanId = 1): Promise<AdminSettings> {
@@ -222,6 +225,7 @@ export async function getAdminSettings(db: DbClient, clanId = 1): Promise<AdminS
     holiday_lookahead_days:
       Number(await getSetting(db, "holiday_lookahead_days", clanId)) ||
       DEFAULT_HOLIDAY_LOOKAHEAD_DAYS,
+    speech_rate: normalizeSpeechRate(await getSetting(db, "speech_rate", clanId)),
   };
 }
 
@@ -236,7 +240,7 @@ export async function updateAdminSettings(
   body: Partial<AdminSettings> & Record<string, unknown>,
   clanId = 1
 ) {
-  const { family_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url, holiday_lookahead_days } = body;
+  const { family_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url, holiday_lookahead_days, speech_rate } = body;
   if (family_name !== undefined) {
     const value = String(family_name);
     await assertContentAllowed(db, clanId, value, "family_name");
@@ -268,6 +272,9 @@ export async function updateAdminSettings(
       ? Math.min(3650, Math.max(1, days))
       : DEFAULT_HOLIDAY_LOOKAHEAD_DAYS;
     await setSetting(db, "holiday_lookahead_days", String(clampDays), clanId);
+  }
+  if (speech_rate !== undefined) {
+    await setSetting(db, "speech_rate", String(clampSpeechRate(speech_rate)), clanId);
   }
 }
 
@@ -463,18 +470,30 @@ export interface MemberBody {
 async function loginEmailFor(
   db: DbClient,
   body: MemberBody,
-  existingEmail: string | null
+  existingEmail: string | null,
+  excludeUserId?: number
 ): Promise<string | null> {
   const enabled = !!body.login_enabled;
   const email =
-    body.email === undefined ? existingEmail : String(body.email ?? "").trim().toLowerCase();
+    body.email === undefined
+      ? normalizeEmail(existingEmail)
+      : normalizeEmail(body.email);
+  if (body.email !== undefined && String(body.email).trim() && !email) {
+    throw badRequest("That doesn't look like a valid email address", { field: "email" });
+  }
   if (enabled) {
     if (!email) throw badRequest("An email address is required to enable login");
-    if (!email.includes("@") || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw badRequest("That doesn't look like a valid email address");
-    }
     if (!(await emailConfigured(db))) {
       throw badRequest("Add a Resend API key in settings before enabling email login");
+    }
+  }
+  if (email) {
+    const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).get();
+    if (existing && existing.id !== excludeUserId) {
+      throw new HttpError(409, "That email is already registered to another member", {
+        field: "email",
+        code: "email_taken",
+      });
     }
   }
   if (body.password !== undefined) {
@@ -566,7 +585,7 @@ export async function updateMember(db: DbClient, id: number, body: MemberBody, c
   const nextRoleId = role_id !== undefined ? (role_id ? Number(role_id) : null) : existing.roleId;
   const nextIsAdmin = is_admin !== undefined ? !!is_admin : existing.isAdmin;
 
-  const email = await loginEmailFor(db, body, existing.email);
+  const email = await loginEmailFor(db, body, existing.email, id);
   if (email && email !== existing.email) await syncClanOwnerEmail(db, clanId, id, email);
   const enablingLogin = login_enabled !== undefined ? !!login_enabled : !!existing.loginEnabled;
   const justEnabled = enablingLogin && !existing.loginEnabled;

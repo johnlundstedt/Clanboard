@@ -3,7 +3,7 @@ import type { DbClient } from "./db.js";
 import { auditEntries, clans, kioskDevices, users } from "../schema.js";
 import { badRequest, forbidden, notFound } from "./errors.js";
 import { getClanAccess } from "./clan-status.js";
-import { getClanById, resolveClanBySlug } from "./clans.js";
+
 import { hashToken, isExpired, randomToken } from "./tokens.js";
 
 const PAIRING_TOKEN_BYTES = 9;
@@ -101,14 +101,12 @@ async function audit(
     .run();
 }
 
-async function issueCredential(db: DbClient, clanId: number): Promise<PairingCredential> {
-  const clan = await getClanById(db, clanId);
-  if (!clan) throw notFound("Clan not found");
+async function issueCredential(_db: DbClient, _clanId: number): Promise<PairingCredential> {
   const token = randomToken(PAIRING_TOKEN_BYTES);
   return {
     token,
     code: formatPairingCode(token),
-    pairingUrl: `/c/${clan.slug}/kiosk/pair?token=${token}`,
+    pairingUrl: `/kiosk/pair?token=${token}`,
     expiresAt: new Date(Date.now() + PAIRING_TTL_MS).toISOString(),
   };
 }
@@ -268,29 +266,25 @@ export async function revokeKioskDevice(
 
 export async function findPairingDevice(
   db: DbClient,
-  token: unknown,
-  slug: unknown
+  token: unknown
 ): Promise<{ clanId: number; device: KioskDeviceView } | null> {
   const value = normalizePairingCode(token);
   if (!/^[0-9a-f]{18}$/.test(value)) return null;
-  const clan = await resolveClanBySlug(db, slug);
-  if (!clan) return null;
   const tokenHash = await hashToken(value);
   const row = await db
     .select()
     .from(kioskDevices)
-    .where(and(eq(kioskDevices.clanId, clan.id), eq(kioskDevices.tokenHash, tokenHash)))
+    .where(eq(kioskDevices.tokenHash, tokenHash))
     .get();
   if (!row || row.status === "revoked" || isExpired(row.expiresAt)) return null;
-  return { clanId: clan.id, device: view(row) };
+  return { clanId: row.clanId, device: view(row) };
 }
 
 export async function consumePairingCredential(
   db: DbClient,
-  token: unknown,
-  slug: unknown
+  token: unknown
 ): Promise<{ clanId: number; userId: number; deviceId: number } | null> {
-  const match = await findPairingDevice(db, token, slug);
+  const match = await findPairingDevice(db, token);
   if (!match) return null;
   await assertPairingAllowed(db, match.clanId);
   const now = new Date().toISOString();

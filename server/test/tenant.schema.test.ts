@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { applyMigrationStatements } from "../src/core/migrations.js";
-import { ensureTenantSchema } from "../src/core/tenant-migration.js";
+import { ensureTenantSchema, preflightEmailIdentity } from "../src/core/tenant-migration.js";
 import { D1_SCHEMA } from "../src/db/d1-schema.js";
 import * as s from "../src/schema.js";
 import { closeD1, makeD1Database, makeSqliteDatabase, type TestDatabase } from "./helpers/db.js";
@@ -54,7 +54,7 @@ for (const backend of backends) {
     });
 
     it("allows tenant-local duplicate names and slots", async () => {
-      await db.db.insert(s.clans).values({ id: 2, slug: "second", name: "Second clan" }).run();
+      await db.db.insert(s.clans).values({ id: 2, name: "Second clan" }).run();
 
       await db.db
         .insert(s.settings)
@@ -120,7 +120,7 @@ for (const backend of backends) {
     });
 
     it("keeps foreign-clan ids out of scoped lookups", async () => {
-      await db.db.insert(s.clans).values({ id: 2, slug: "second", name: "Second clan" }).run();
+      await db.db.insert(s.clans).values({ id: 2, name: "Second clan" }).run();
       const [user] = await db.db.insert(s.users).values({ clanId: 1, name: "Ada" }).returning();
       const [task] = await db.db.insert(s.tasks).values({ clanId: 1, name: "Dishes" }).returning();
       await db.db
@@ -148,8 +148,7 @@ for (const backend of backends) {
     });
 
     it("starts new clans with the expected operational and billing status", async () => {
-      await db.db.insert(s.clans).values({ slug: "new", name: "New clan" }).run();
-      const [clan] = await db.db.select().from(s.clans).where(eq(s.clans.slug, "new")).all();
+      const [clan] = await db.db.insert(s.clans).values({ name: "New clan" }).returning();
       const [defaultClan] = await db.queryAll("SELECT * FROM clans WHERE id = 1");
 
       expect(clan.operationalStatus).toBe("active");
@@ -165,15 +164,152 @@ for (const backend of backends) {
     });
 
     it("reapplying the tenant migration leaves the defaults unchanged", async () => {
-      const before = await db.queryAll("SELECT id, slug, name FROM clans ORDER BY id");
+      const before = await db.queryAll("SELECT id, name FROM clans ORDER BY id");
       await ensureTenantSchema(db.raw);
       await ensureTenantSchema(db.raw);
-      const after = await db.queryAll("SELECT id, slug, name FROM clans ORDER BY id");
+      const after = await db.queryAll("SELECT id, name FROM clans ORDER BY id");
       const pricing = await db.queryAll("SELECT * FROM pricing_config");
 
       expect(after).toEqual(before);
       expect(pricing).toHaveLength(1);
       expect(Number(pricing[0].trial_days)).toBe(30);
+    });
+
+    it("does not expose a slug column or index on clans", async () => {
+      const columns = await db.queryAll("PRAGMA table_info(clans)");
+      const indexes = await db.queryAll("PRAGMA index_list(clans)");
+
+      expect(columns.map((column) => String(column.name))).not.toContain("slug");
+      expect(indexes.map((index) => String(index.name))).not.toContain("clans_slug_unique");
+    });
+
+    it("reapplying the generated migrations leaves no slug schema behind", async () => {
+      const dir = path.join(here, "..", "drizzle");
+      await applyMigrationStatements(db.raw, dir, { idempotent: true });
+      await applyMigrationStatements(db.raw, dir, { idempotent: true });
+
+      const columns = await db.queryAll("PRAGMA table_info(clans)");
+      const indexes = await db.queryAll("PRAGMA index_list(clans)");
+      const clans = await db.queryAll("SELECT id, name FROM clans ORDER BY id");
+
+      expect(columns.map((column) => String(column.name))).not.toContain("slug");
+      expect(indexes.map((index) => String(index.name))).not.toContain("clans_slug_unique");
+      expect(clans).toHaveLength(1);
+    });
+
+    it("reapplying the generated migrations tolerates tenant-local duplicate role names", async () => {
+      const dir = path.join(here, "..", "drizzle");
+      await db.db.insert(s.clans).values({ id: 2, name: "Second clan" }).run();
+      await db.db
+        .insert(s.membersRoles)
+        .values([
+          { clanId: 1, name: "Parent" },
+          { clanId: 2, name: "Parent" },
+        ])
+        .run();
+
+      await applyMigrationStatements(db.raw, dir, { idempotent: true });
+      await applyMigrationStatements(db.raw, dir, { idempotent: true });
+
+      const roles = await db.db
+        .select()
+        .from(s.membersRoles)
+        .where(eq(s.membersRoles.name, "Parent"))
+        .all();
+      const indexes = await db.queryAll("PRAGMA index_list(member_roles)");
+      const indexNames = indexes.map((index) => String(index.name));
+
+      expect(roles).toHaveLength(2);
+      expect(indexNames).not.toContain("member_roles_name_unique");
+      expect(indexNames).toContain("idx_member_roles_clan_name");
+    });
+
+    it("reapplying generated migrations updates default prices without touching overrides", async () => {
+      const dir = path.join(here, "..", "drizzle");
+      await db.db
+        .update(s.pricingConfig)
+        .set({ monthlyPrice: 1200, yearlyPrice: 12000 })
+        .where(eq(s.pricingConfig.id, 1))
+        .run();
+      await db.db
+        .insert(s.clans)
+        .values({ id: 2, name: "Second clan", priceMonthly: 1200, priceYearly: 12000 })
+        .run();
+      await db.db
+        .insert(s.clans)
+        .values({
+          id: 3,
+          name: "Custom clan",
+          priceMonthly: 999,
+          priceYearly: 9999,
+          priceOverridden: true,
+        })
+        .run();
+
+      await applyMigrationStatements(db.raw, dir, { idempotent: true });
+
+      const [pricing] = await db.db
+        .select()
+        .from(s.pricingConfig)
+        .where(eq(s.pricingConfig.id, 1))
+        .all();
+      const [normal] = await db.db.select().from(s.clans).where(eq(s.clans.id, 2)).all();
+      const [custom] = await db.db.select().from(s.clans).where(eq(s.clans.id, 3)).all();
+
+      expect(pricing).toMatchObject({ monthlyPrice: 500, yearlyPrice: 5000 });
+      expect(normal).toMatchObject({ priceMonthly: 500, priceYearly: 5000 });
+      expect(custom).toMatchObject({ priceMonthly: 999, priceYearly: 9999 });
+
+      await applyMigrationStatements(db.raw, dir, { idempotent: true });
+      const [normalAgain] = await db.db.select().from(s.clans).where(eq(s.clans.id, 2)).all();
+      expect(normalAgain.updatedAt).toBe(normal.updatedAt);
+    });
+
+    it("allows multiple users with no email", async () => {
+      await db.db
+        .insert(s.users)
+        .values([
+          { clanId: 1, name: "First" },
+          { clanId: 1, name: "Second" },
+        ])
+        .run();
+
+      const rows = await db.db.select({ email: s.users.email }).from(s.users).all();
+      expect(rows).toHaveLength(2);
+      expect(rows.every((row) => row.email === null)).toBe(true);
+    });
+
+    it("rejects duplicate normalized user emails", async () => {
+      await db.db.insert(s.users).values({ clanId: 1, name: "Ada", email: "ada@example.com" }).run();
+
+      await expect(
+        Promise.resolve().then(() =>
+          db.db.insert(s.users).values({ clanId: 1, name: "Other Ada", email: "ada@example.com" }).run()
+        )
+      ).rejects.toThrow(/unique/i);
+      expect(await db.db.select().from(s.users).all()).toHaveLength(1);
+    });
+
+    it("reapplying email migration leaves normalized identities unchanged", async () => {
+      await db.db
+        .insert(s.users)
+        .values({ clanId: 1, name: "Ada", email: "  Ada@Example.com  ", loginEnabled: true })
+        .run();
+      await preflightEmailIdentity(db.raw);
+      await ensureTenantSchema(db.raw);
+      const before = await db.queryAll(
+        "SELECT id, email, login_enabled, password_hash, is_admin, role_id FROM users ORDER BY id"
+      );
+
+      await ensureTenantSchema(db.raw);
+      await ensureTenantSchema(db.raw);
+      const after = await db.queryAll(
+        "SELECT id, email, login_enabled, password_hash, is_admin, role_id FROM users ORDER BY id"
+      );
+
+      expect(after).toEqual(before);
+      expect(after[0].email).toBe("ada@example.com");
+      expect(Number(after[0].login_enabled)).toBe(1);
     });
 
     it("reports a failed migration statement with actionable context", async () => {

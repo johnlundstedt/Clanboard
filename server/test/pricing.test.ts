@@ -45,7 +45,6 @@ for (const backend of backends) {
 
     const details = {
       clan_name: "Smiths",
-      slug: "smiths",
       billing_email: "owner@example.com",
       admin_name: "Ada",
       password: "Strong!Pass1",
@@ -69,14 +68,13 @@ for (const backend of backends) {
       const second = await signupClan(db.db, {
         ...details,
         clan_name: "Jones",
-        slug: "jones",
         billing_email: "other@example.com",
         admin_name: "Grace",
       });
 
       expect(await getClanPricing(db.db, first.clan.id)).toMatchObject({
-        monthly: 1200,
-        yearly: 12000,
+        monthly: 500,
+        yearly: 5000,
       });
       expect(await getClanPricing(db.db, second.clan.id)).toMatchObject({
         monthly: 2222,
@@ -89,7 +87,6 @@ for (const backend of backends) {
       const second = await signupClan(db.db, {
         ...details,
         clan_name: "Jones",
-        slug: "jones",
         billing_email: "other@example.com",
         admin_name: "Grace",
       });
@@ -100,7 +97,7 @@ for (const backend of backends) {
         overridden: true,
       });
       expect(await resolveClanPrice(db.db, second.clan.id, "monthly")).toMatchObject({
-        amount: 1200,
+        amount: 500,
         overridden: false,
       });
 
@@ -126,7 +123,7 @@ for (const backend of backends) {
       await expect(setDefaultPricing(db.db, { currency: "dollars" })).rejects.toMatchObject({
         status: 400,
       });
-      expect(await getPricingConfig(db.db)).toEqual({ currency: "usd", monthly: 1200, yearly: 12000 });
+      expect(await getPricingConfig(db.db)).toEqual({ currency: "usd", monthly: 500, yearly: 5000 });
       expect(await db.db.select().from(pricingConfig).where(eq(pricingConfig.id, 1)).all()).toHaveLength(1);
     });
   });

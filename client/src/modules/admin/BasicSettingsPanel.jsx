@@ -9,6 +9,7 @@ import {
 import { usePolling } from "../../realtime.js";
 import FieldError from "../../components/FieldError.jsx";
 import { useModerationField } from "../../useModeration.js";
+import { normalizeSpeechRate } from "../../speech.js";
 
 const UNITS = [
   ["metric", "Metric (°C)"],
@@ -18,6 +19,7 @@ const UNITS = [
 
 export default function BasicSettingsPanel({ onSaved }) {
   const [familyName, setFamilyName] = useState("");
+  const [speechRate, setSpeechRate] = useState("1");
   const [units, setUnits] = useState("metric");
   const [unitsSaved, setUnitsSaved] = useState(false);
   const [moduleStatuses, setModuleStatuses] = useState([]);
@@ -31,6 +33,7 @@ export default function BasicSettingsPanel({ onSaved }) {
   const refresh = useCallback(async () => {
     const [s, mods] = await Promise.all([getAdminSettings(), getAdminModules()]);
     setFamilyName(s.family_name || "");
+    setSpeechRate(String(s.speech_rate ?? 1));
     setUnits(s.weather_units || "metric");
     setModuleStatuses(mods);
     setEmailConfigured(!!s.email_configured);
@@ -45,7 +48,9 @@ export default function BasicSettingsPanel({ onSaved }) {
     setSaving(true);
     try {
       await familyNameModeration.check(familyName);
-      await setAdminSettings({ family_name: familyName });
+      const rate = normalizeSpeechRate(speechRate);
+      setSpeechRate(String(rate));
+      await setAdminSettings({ family_name: familyName, speech_rate: rate });
       window.dispatchEvent(new Event("fh:modules-changed"));
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -123,6 +128,21 @@ export default function BasicSettingsPanel({ onSaved }) {
               placeholder="e.g. Lundstedt"
             />
           </label>
+          <label className="grow" style={{ minWidth: 180 }}>
+            <span className="small muted" style={{ display: "block", marginBottom: "0.25rem" }}>Speaking rate</span>
+            <input
+              className="grow"
+              type="number"
+              min="0.5"
+              max="1.5"
+              step="0.05"
+              value={speechRate}
+              onChange={(e) => setSpeechRate(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="small muted" style={{ marginTop: "0.5rem" }}>
+          Used when tasks are read aloud. 1 is normal speed; allowed values are 0.5 to 1.5.
         </div>
         <FieldError message={familyNameModeration.error} />
 

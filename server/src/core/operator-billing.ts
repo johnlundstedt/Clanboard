@@ -249,7 +249,7 @@ export async function getOperatorBillingSummary(
   ]);
   return {
     ...summary,
-    clan: { id: clanId, name: clan?.name ?? null, slug: clan?.slug ?? null },
+    clan: { id: clanId, name: clan?.name ?? null },
     owner,
     support_note: clan?.statusReason ?? null,
     provider_ids: {

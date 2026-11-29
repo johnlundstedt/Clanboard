@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { and, eq } from "drizzle-orm";
 import * as core from "../../core/auth.js";
 import * as email from "../../core/email.js";
 import { security } from "../../web/security.js";
@@ -7,7 +6,7 @@ import { getConfig } from "../../core/config.js";
 import { storage } from "../../web/storage.js";
 import { parsePhotoDataUrl, photoKey } from "../../core/storage.js";
 import { currentImpersonationPayload, getDb, readJson, respond } from "../../web/helpers.js";
-import { assertSlugAvailable, getClanById, resolveClanBySlug } from "../../core/clans.js";
+import { getClanById } from "../../core/clans.js";
 import { assertClanEnabled } from "../../core/clan-status.js";
 import { checkRateLimit, validateCaptcha } from "../../core/abuse.js";
 import {
@@ -25,7 +24,6 @@ import {
 import { issueVerification, signupClan, verifyEmail } from "../../core/signup.js";
 import { consumePairingCredential } from "../../core/kiosk-devices.js";
 import { processStripeEvent, verifyStripeSignature } from "../../core/webhook.js";
-import { users } from "../../schema.js";
 
 async function migrate(db) {
   await db.exec(`
@@ -72,16 +70,6 @@ app.get("/me", (c) =>
   })
 );
 
-// Public validation used by signup/admin screens; the server, not the client,
-// owns the canonical slug rules and uniqueness check.
-app.post("/validate-slug", (c) =>
-  respond(c, async () => {
-    const body = await readJson(c);
-    const slug = await assertSlugAvailable(getDb(c), body.slug);
-    return { slug };
-  })
-);
-
 app.post("/signup", (c) =>
   respond(c, async () => {
     const db = getDb(c);
@@ -117,12 +105,8 @@ app.post("/signup/verify", (c) =>
     const body = await readJson(c);
     checkRateLimit({ action: "verification", key: clientIp(c) });
     const result = await verifyEmail(db, body.token);
-    const admin = await db
-      .select()
-      .from(users)
-      .where(and(eq(users.clanId, result.clanId), eq(users.email, result.email)))
-      .get();
-    if (admin) await security().setSession(c, admin.id, result.clanId);
+    const owner = await getClanOwner(db, result.clanId);
+    if (owner) await security().setSession(c, owner.id, result.clanId);
     return { ok: true, ...result };
   })
 );
@@ -133,7 +117,7 @@ app.post("/invites", (c) =>
     const invite = await createInvite(scope.db, scope.clanId, scope.user.id, await readJson(c));
     const clan = await getClanById(scope.db, scope.clanId);
     if (clan && (await email.emailConfigured(scope.db))) {
-      await email.sendInviteEmail(scope.db, invite.email, clan.name, clan.slug, invite.token);
+      await email.sendInviteEmail(scope.db, invite.email, clan.name, invite.token);
     }
     const base = (await email.siteUrl(scope.db)).replace(/\/$/, "");
     return {
@@ -144,7 +128,7 @@ app.post("/invites", (c) =>
         role: invite.role,
         expires_at: invite.expiresAt,
         token: invite.token,
-        url: `${base}/c/${clan?.slug}/invite?token=${encodeURIComponent(invite.token)}`,
+        url: `${base}/invite?token=${encodeURIComponent(invite.token)}`,
       },
     };
   })
@@ -194,15 +178,13 @@ app.post("/billing/checkout", (c) =>
     const scope = await activeScope(c);
     await assertBillingAdmin(scope.db, scope.clanId, scope.user.id);
     const body = await readJson(c);
-    const clan = await getClanById(scope.db, scope.clanId);
     const base = (await email.siteUrl(scope.db)).replace(/\/$/, "");
-    const slug = clan?.slug || "default";
     return {
       ok: true,
       ...(await createCheckoutSession(scope.db, scope.clanId, {
         plan: body.plan,
-        successUrl: `${base}/c/${slug}/billing/success`,
-        cancelUrl: `${base}/c/${slug}/billing`,
+        successUrl: `${base}/billing/success`,
+        cancelUrl: `${base}/billing`,
       })),
     };
   })
@@ -212,13 +194,11 @@ app.post("/billing/portal", (c) =>
   respond(c, async () => {
     const scope = await activeScope(c);
     await assertBillingAdmin(scope.db, scope.clanId, scope.user.id);
-    const clan = await getClanById(scope.db, scope.clanId);
     const base = (await email.siteUrl(scope.db)).replace(/\/$/, "");
-    const slug = clan?.slug || "default";
     return {
       ok: true,
       ...(await createBillingPortalSession(scope.db, scope.clanId, {
-        returnUrl: `${base}/c/${slug}/billing`,
+        returnUrl: `${base}/billing`,
       })),
     };
   })
@@ -252,13 +232,7 @@ app.post("/login", (c) =>
   respond(c, async () => {
     const body = await readJson(c);
     const db = getDb(c);
-    let clanId;
-    if (body.slug !== undefined) {
-      const clan = await resolveClanBySlug(db, body.slug);
-      if (!clan) throw Object.assign(new Error("Clan not found"), { status: 404 });
-      clanId = clan.id;
-    }
-    const user = await core.verifyCredentials(db, body.name, body.password, clanId);
+    const user = await core.verifyCredentials(db, body.email, body.password);
     await assertClanEnabled(db, user.clan_id ?? 1);
     await security().setSession(c, user.id, user.clan_id ?? 1);
     return core.publicUser(user);
@@ -270,7 +244,7 @@ app.post("/kiosk/pair", (c) =>
     checkRateLimit({ action: "kiosk-pair", key: clientIp(c) });
     const db = getDb(c);
     const body = await readJson(c);
-    const paired = await consumePairingCredential(db, body.token || body.code, body.slug);
+    const paired = await consumePairingCredential(db, body.token || body.code);
     if (!paired) {
       throw Object.assign(new Error("Invalid or expired pairing credential"), { status: 400 });
     }
@@ -325,18 +299,7 @@ app.post("/forgot-password", (c) =>
   respond(c, async () => {
     const body = await readJson(c);
     const db = getDb(c);
-    let clanId;
-    if (body.slug !== undefined) {
-      const clan = await resolveClanBySlug(db, body.slug);
-      if (!clan) throw Object.assign(new Error("Clan not found"), { status: 404 });
-      clanId = clan.id;
-    }
-    const match = await core.findLoginUser(
-      db,
-      String(body.name ?? ""),
-      String(body.email ?? ""),
-      clanId
-    );
+    const match = await core.findLoginUser(db, body.email);
     if (match) {
       await assertClanEnabled(db, match.clan_id);
       try {

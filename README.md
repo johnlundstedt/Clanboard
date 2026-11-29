@@ -13,16 +13,17 @@ to run the core app (Google Calendar + weather are optional integrations).
 
 ## First run
 
-On first launch with an empty database, the server creates the initial legacy
-clan and admin from `CLAN_SLUG`, `CLAN_NAME`, `ADMIN_NAME`, and `ADMIN_PASSWORD`
-(default `admin1234` — change this!). This is the bootstrap path for upgraded
-installations; subsequently created clans come from public signup and are not
-tied to those variables.
+On first launch with an empty database, the server creates the initial clan and
+admin from `ADMIN_EMAIL`, `CLAN_NAME`, `ADMIN_NAME`, and `ADMIN_PASSWORD`
+(default `admin1234` — change this!). `ADMIN_EMAIL` is the admin's globally
+unique login username. This is the bootstrap path for upgraded installations;
+subsequently created clans come from public signup and are not tied to those
+variables.
 
 Signed-out visitors land on `/`. New clans start at `/signup` and are gated by
-email verification; invitations use `/invite?token=…` or `/c/:slug/invite?token=…`.
-Each clan has its own URL, members, settings, quotas, billing identity, modules,
-and wall displays.
+email verification; invitations use `/invite?token=…`. Clans have their own
+members, settings, quotas, billing identity, modules, and wall displays, but no
+public clan URL.
 
 Set the clan's Site URL in Admin so invite, verification, and Stripe return links
 use the correct public host.
@@ -38,9 +39,9 @@ image; keep secrets out of the image and out of version control.
 | `SESSION_SECRET` | development-only fallback | Signs session cookies; set this in production |
 | `PORT` | `3001` | HTTP port |
 | `DATA_DIR` | `./data` | SQLite database and uploads directory |
-| `ADMIN_NAME` / `ADMIN_PASSWORD` | `Admin` / `admin1234` | Bootstrap admin for the initial legacy clan; change the password |
-| `CLAN_SLUG` | `default` | Slug for the clan created by the legacy upgrade, not for later clans |
-| `CLAN_NAME` | `My Clan` | Display name for that legacy clan |
+| `ADMIN_EMAIL` | `admin@clanboard.local` | Globally unique login email for the bootstrap admin |
+| `ADMIN_NAME` / `ADMIN_PASSWORD` | `Admin` / `admin1234` | Bootstrap admin display name and password; change the password |
+| `CLAN_NAME` | `My Clan` | Display name for the initial clan |
 | `OPERATOR_USERNAME` | built-in default | Instance operator username |
 | `OPERATOR_SECRET` / `OPERATOR_PASSWORD` / `INSTANCE_OPERATOR_SECRET` | unset | Operator secret; operator bootstrap is skipped unless username and secret exist |
 | `RESEND_API_KEY` | unset | Sends email verification and password-reset messages |
@@ -77,20 +78,18 @@ password-reset values, and private operator support notes are excluded.
 | Path | Purpose |
 | --- | --- |
 | `/` | Marketing page when signed out, app shell when signed in |
+| `/login` | Email/password sign-in |
 | `/signup` | Create a new clan |
-| `/invite?token=…` | Accept an invitation without a clan slug |
+| `/invite?token=…` | Accept an invitation |
+| `/admin[/section]` | Clan admin |
+| `/billing`, `/billing/success` | Billing and checkout return |
+| `/kiosk` | Wall display |
+| `/kiosk/pair?token=…` | Pair a new wall display from a QR code |
 | `/operator` | Instance operator console |
-| `/c/:slug/` | Clan app shell |
-| `/c/:slug/login`, `/c/:slug/signup` | Clan-local authentication |
-| `/c/:slug/invite?token=…` | Clan-local invitation entry |
-| `/c/:slug/admin[/section]` | Clan admin, including deep links such as `/c/:slug/admin/wall` |
-| `/c/:slug/billing`, `/c/:slug/billing/success` | Billing and checkout return |
-| `/c/:slug/kiosk` | Wall display |
-| `/c/:slug/kiosk/pair?token=…` | Pair a new wall display from a QR code |
 
-A signed-in browser session belongs to exactly one clan. Opening another clan's
-URL redirects to the session clan rather than switching tenant context; log out
-and log back in to use a different clan. Kiosk sessions are bound further to one
+A signed-in browser session belongs to exactly one clan. Old tenant-prefixed
+URLs return 404 and never switch tenant context; log out and log back in with a
+different email to use a different clan. Kiosk sessions are bound further to one
 wall display and show an unpaired screen if that device is revoked.
 
 ## Signup, trial, and billing
@@ -102,8 +101,8 @@ billing override.
 
 Set the Stripe secret key, webhook secret, monthly Price ID, and yearly Price ID
 to enable billing. Configure the webhook endpoint at
-`/api/auth/billing/webhook`; checkout returns to `/c/:slug/billing/success`, and
-the billing portal is opened from that clan's Billing screen. Payment failures
+`/api/auth/billing/webhook`; checkout returns to `/billing/success`, and the
+billing portal is opened from that clan's Billing screen. Payment failures
 and expired trials restrict member-facing changes. Ownership transfers are
 performed in Admin > Billing and require another active admin.
 
@@ -119,7 +118,7 @@ it is visibly marked in the UI and audited.
 
 Use Admin > Wall displays to add a device. The UI generates the QR code locally
 from a 15-minute pairing URL and also shows a manual fallback code. Pairing at
-`/c/:slug/kiosk/pair?token=…` creates a hidden per-device user and binds the
+`/kiosk/pair?token=…` creates a hidden per-device user and binds the
 session to that device. Regenerating replaces the credential, revoking
 immediately invalidates sessions and shows the unpaired screen, and the admin
 list shows status and last-seen time. There is no shared wall-display password
@@ -141,7 +140,7 @@ Visit http://localhost:5173
 
 ```bash
 docker build -t clanboard .
-docker run -p 3001:3001 -e SESSION_SECRET=change-me -e ADMIN_PASSWORD=change-me \
+docker run -p 3001:3001 -e SESSION_SECRET=change-me -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD=change-me \
   -e OPERATOR_USERNAME=operator -e OPERATOR_SECRET=change-me-too \
   -v $(pwd)/data:/app/data clanboard
 ```
@@ -164,12 +163,12 @@ cd server && npm install
 npm run db:gen-schema                # embed drizzle SQL for the Worker (no fs on Workers)
 ( cd ../client && npm install && npm run build )   # produces client/dist
 npx wrangler secret put SESSION_SECRET
+npx wrangler secret put ADMIN_EMAIL
 npx wrangler secret put ADMIN_PASSWORD
 npx wrangler secret put OPERATOR_USERNAME
 npx wrangler secret put OPERATOR_SECRET
 npx wrangler secret put RESEND_API_KEY
 # Optional tenant/billing configuration (defaults apply when unset):
-npx wrangler secret put CLAN_SLUG
 npx wrangler secret put CLAN_NAME
 npx wrangler secret put TRIAL_DAYS
 npx wrangler secret put DELETION_GRACE_DAYS
@@ -183,8 +182,8 @@ npx wrangler secret put STRIPE_PRICE_YEARLY
 npx wrangler deploy                  # worker + assets + clanboard.app/www custom domains + cron
 ```
 
-On first boot against an empty D1, the worker creates the initial admin from
-the `ADMIN_PASSWORD` secret.
+On first boot against an empty D1, the worker creates the initial admin with the
+`ADMIN_EMAIL` login username and the `ADMIN_PASSWORD` secret.
 
 ## Before a tenant-schema upgrade
 
@@ -213,9 +212,9 @@ and rehearse the upgrade on a copy before deploying.
 
 5. Start the upgraded server against that copy with `DATA_DIR` pointing at it
    and check that each clan's members, tasks, lists, meals, settings, roles,
-   module flags, audit history, and wall displays are still present and scoped
-   to the right `/c/:slug/` URL. To roll back, stop the server and restore the
-   copied files.
+    module flags, audit history, and wall displays are still present and scoped
+    to the right signed-in session. To roll back, stop the server and restore the
+    copied files.
 
 ### D1 (Worker)
 

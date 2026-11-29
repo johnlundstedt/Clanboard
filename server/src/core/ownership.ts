@@ -1,16 +1,13 @@
 import { and, asc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { DbClient } from "./db.js";
 import { badRequest, forbidden } from "./errors.js";
+import { normalizeEmail } from "./email-address.js";
 import { auditEntries, billingIdentities, users } from "../schema.js";
 
 export interface OwnerSummary {
   id: number;
   name: string;
   email: string | null;
-}
-
-function normalizeEmail(value: unknown): string {
-  return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
 export async function getClanOwner(db: DbClient, clanId: number): Promise<OwnerSummary | null> {
@@ -58,6 +55,7 @@ export async function listTransferTargets(
     eq(users.systemAccount, false),
     eq(users.locked, false),
     isNotNull(users.email),
+    isNotNull(users.passwordHash),
   ];
   if (excludeUserId !== undefined) conditions.push(ne(users.id, excludeUserId));
   const rows = await db
@@ -144,6 +142,7 @@ export async function transferClanOwnership(
       email: users.email,
       isAdmin: users.isAdmin,
       loginEnabled: users.loginEnabled,
+      passwordHash: users.passwordHash,
       isKiosk: users.isKiosk,
       systemAccount: users.systemAccount,
       locked: users.locked,
@@ -152,7 +151,14 @@ export async function transferClanOwnership(
     .where(and(eq(users.id, targetUserId), eq(users.clanId, clanId)))
     .get();
   if (!target) throw badRequest("Transfer target must be an admin in this clan");
-  if (!target.isAdmin || !target.loginEnabled || target.isKiosk || target.systemAccount || target.locked) {
+  if (
+    !target.isAdmin ||
+    !target.loginEnabled ||
+    !target.passwordHash ||
+    target.isKiosk ||
+    target.systemAccount ||
+    target.locked
+  ) {
     throw badRequest("Transfer target must be an active admin in this clan");
   }
   const email = normalizeEmail(target.email);

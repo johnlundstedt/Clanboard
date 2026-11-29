@@ -27,7 +27,7 @@ describe("request scope", () => {
     const security = createSecurity(scoped.db, SECRET);
     initSecurity(security);
 
-    await scoped.db.insert(clans).values({ id: 2, slug: "smiths", name: "Smiths" }).run();
+    await scoped.db.insert(clans).values({ id: 2, name: "Smiths" }).run();
     const [user] = await scoped.db
       .insert(users)
       .values({ clanId: 2, name: "Ada", loginEnabled: true })

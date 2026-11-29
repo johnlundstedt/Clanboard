@@ -2,7 +2,7 @@ import { useState } from "react";
 import { pairKiosk } from "../api.js";
 import Logo from "./Logo.jsx";
 
-export default function KioskPairScreen({ slug, token, onPaired }) {
+export default function KioskPairScreen({ token, onPaired }) {
   const [code, setCode] = useState(token || "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -17,7 +17,7 @@ export default function KioskPairScreen({ slug, token, onPaired }) {
     setBusy(true);
     setError("");
     try {
-      await pairKiosk(slug, value);
+      await pairKiosk(value);
       await onPaired();
     } catch (err) {
       setError(
@@ -35,7 +35,7 @@ export default function KioskPairScreen({ slug, token, onPaired }) {
       <div className="login-brand">
         <Logo size={150} />
         <h1>Pair wall display</h1>
-        <p className="login-tagline">{slug || "Clanboard"}</p>
+        <p className="login-tagline">Clanboard</p>
       </div>
       <form className="card login-card" onSubmit={submit}>
         <h2 style={{ margin: "1.25rem 0 0.4rem" }}>Enter pairing code</h2>

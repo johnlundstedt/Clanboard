@@ -61,21 +61,21 @@ async function req(path, options = {}) {
 
 // --- Auth --------------------------------------------------------------------
 export const getMe = () => req("/auth/me");
-export const login = (name, password, slug) =>
+export const login = (email, password) =>
   req("/auth/login", {
     method: "POST",
-    body: JSON.stringify({ name, password, ...(slug ? { slug } : {}) }),
+    body: JSON.stringify({ email, password }),
   });
-export const pairKiosk = (slug, token) =>
+export const pairKiosk = (token) =>
   req("/auth/kiosk/pair", {
     method: "POST",
-    body: JSON.stringify({ slug, token }),
+    body: JSON.stringify({ token }),
   });
 export const logout = () => req("/auth/logout", { method: "POST" });
-export const forgotPassword = (name, email, slug) =>
+export const forgotPassword = (email) =>
   req("/auth/forgot-password", {
     method: "POST",
-    body: JSON.stringify({ name, email, ...(slug ? { slug } : {}) }),
+    body: JSON.stringify({ email }),
   });
 export const setPassword = (currentPassword, newPassword) =>
   req("/auth/set-password", {

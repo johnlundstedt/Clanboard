@@ -26,7 +26,7 @@ describe("admin wall-display route handlers", () => {
     const securityLayer = createSecurity(db.db, SECRET);
     initSecurity(securityLayer);
 
-    await db.db.insert(s.clans).values({ id: 2, slug: "beta", name: "Beta" }).run();
+    await db.db.insert(s.clans).values({ id: 2, name: "Beta" }).run();
     const passwordHash = await hashPassword("secret");
     const [admin] = await db.db
       .insert(s.users)
@@ -100,7 +100,7 @@ describe("admin wall-display route handlers", () => {
       respond(c, async () => {
         checkRateLimit({ action: "kiosk-pair", key: clientIpForTest(c) });
         const body = await readJson(c);
-        const paired = await kiosk.consumePairingCredential(db.db, body.token, body.slug);
+        const paired = await kiosk.consumePairingCredential(db.db, body.token);
         if (!paired) {
           throw Object.assign(new Error("Invalid or expired pairing credential"), { status: 400 });
         }
@@ -209,7 +209,7 @@ describe("admin wall-display route handlers", () => {
     const paired = await app.request("/api/kiosk/pair", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ slug: "default", token: credential.token }),
+      body: JSON.stringify({ token: credential.token }),
     });
     expect(paired.status).toBe(200);
     const setCookie = paired.headers.get("set-cookie") || "";
@@ -237,15 +237,18 @@ describe("admin wall-display route handlers", () => {
 
   it("rate-limits repeated pairing attempts", async () => {
     let status = 200;
+    let firstStatus = 200;
     for (let i = 0; i < 25; i += 1) {
       const res = await app.request("/api/kiosk/pair", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ slug: "default", token: "zzzzzzzzzzzzzzzzzz" }),
+        body: JSON.stringify({ token: "zzzzzzzzzzzzzzzzzz" }),
       });
+      if (i === 0) firstStatus = res.status;
       status = res.status;
       if (status === 429) break;
     }
+    expect(firstStatus).toBe(400);
     expect(status).toBe(429);
   });
 });

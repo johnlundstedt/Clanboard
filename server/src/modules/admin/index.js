@@ -31,16 +31,13 @@ app.get("/clan", (c) =>
   respond(c, async () => {
     const clan = await getClanById(getDb(c), getScope(c).clanId);
     if (!clan) throw Object.assign(new Error("Clan not found"), { status: 404 });
-    return { id: clan.id, slug: clan.slug, name: clan.name };
+    return { id: clan.id, name: clan.name };
   })
 );
 
 app.patch("/clan", (c) =>
   respond(c, async () => {
     const body = await readJson(c);
-    if (body.slug !== undefined) {
-      throw Object.assign(new Error("Clan slug cannot be changed"), { status: 400 });
-    }
     await setClanName(getDb(c), getScope(c).clanId, body.name);
     return { ok: true };
   })

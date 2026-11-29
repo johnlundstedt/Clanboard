@@ -16,7 +16,7 @@ export interface ClanPricing extends Pricing {
   overridden: boolean;
 }
 
-const DEFAULT_PRICING: Pricing = { currency: "usd", monthly: 1200, yearly: 12000 };
+const DEFAULT_PRICING: Pricing = { currency: "usd", monthly: 500, yearly: 5000 };
 
 function normalizeCurrency(value: unknown, fallback: string): string {
   if (value === undefined || value === null || value === "") return fallback;

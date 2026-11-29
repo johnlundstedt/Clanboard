@@ -20,7 +20,7 @@ describe.each([
   beforeEach(async () => {
     db = await makeDatabase();
     await db.reset();
-    await db.db.insert(clans).values({ id: 2, slug: "smiths", name: "Smiths" }).run();
+    await db.db.insert(clans).values({ id: 2, name: "Smiths" }).run();
     await ensureModuleRow(db.db, "lists", 1);
     await ensureModuleRow(db.db, "lists", 2);
   });
@@ -85,5 +85,13 @@ describe.each([
     expect(await holidayLookaheadDays(db.db, 2)).toBe(30);
     expect((await listHolidays(db.db, 1)).map((h) => h.name)).toEqual(["Default Day"]);
     expect((await listHolidays(db.db, 2)).map((h) => h.name)).toEqual(["Smiths Day"]);
+  });
+
+  it("keeps speaking rates per clan", async () => {
+    await updateAdminSettings(db.db, { speech_rate: 0.75 }, 1);
+    await updateAdminSettings(db.db, { speech_rate: 1.25 }, 2);
+
+    expect((await getAdminSettings(db.db, 1)).speech_rate).toBe(0.75);
+    expect((await getAdminSettings(db.db, 2)).speech_rate).toBe(1.25);
   });
 });

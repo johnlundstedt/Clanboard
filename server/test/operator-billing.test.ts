@@ -18,7 +18,6 @@ const backends = [
 const now = "2026-01-02T03:04:05.000Z";
 const details = {
   clan_name: "Smiths",
-  slug: "smiths",
   billing_email: "owner@example.com",
   admin_name: "Ada",
   password: "Strong!Pass1",

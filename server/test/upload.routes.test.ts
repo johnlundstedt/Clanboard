@@ -34,7 +34,7 @@ describe("upload serving tenant isolation", () => {
     securityLayer = createSecurity(db.db, SECRET);
     initSecurity(securityLayer);
 
-    await db.db.insert(s.clans).values({ id: 2, slug: "second", name: "Second" }).run();
+    await db.db.insert(s.clans).values({ id: 2, name: "Second" }).run();
     const [ada] = await db.db
       .insert(s.users)
       .values({ clanId: 1, name: "Ada", passwordHash: await hashPassword("secret"), loginEnabled: true })

@@ -53,7 +53,7 @@ import { closeD1, makeD1Database, makeSqliteDatabase, type TestDatabase } from "
 
 async function seed(db: TestDatabase) {
   await db.reset();
-  await db.db.insert(clans).values({ id: 2, slug: "second", name: "Second" }).run();
+  await db.db.insert(clans).values({ id: 2, name: "Second" }).run();
   const [first, second] = await db.db
     .insert(users)
     .values([
@@ -241,7 +241,7 @@ describe.each([
   });
 
   it("isolates dashboard aggregation and login lookups", async () => {
-    const { rowOne, rowTwo } = await seed(db);
+    const { rowOne } = await seed(db);
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     const mmdd = `${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
@@ -288,12 +288,17 @@ describe.each([
 
     const duplicate = await db.db
       .insert(users)
-      .values({ clanId: 2, name: "Login two", email: "shared@example.com", loginEnabled: true })
+      .values({
+        clanId: 2,
+        name: "Login two",
+        email: "shared@example.com",
+        passwordHash: "hash",
+        loginEnabled: true,
+      })
       .returning();
-    expect((await findLoginUser(db.db, duplicate[0].name, "shared@example.com", 2))?.id).toBe(
-      duplicate[0].id
-    );
-    expect(await findLoginUser(db.db, rowTwo.name, "missing@example.com", 2)).toBeNull();
+    expect((await findLoginUser(db.db, "shared@example.com"))?.id).toBe(duplicate[0].id);
+    expect((await findLoginUser(db.db, "shared@example.com"))?.clan_id).toBe(2);
+    expect(await findLoginUser(db.db, "missing@example.com")).toBeNull();
     expect(
       await db.db
         .select({ id: users.id })

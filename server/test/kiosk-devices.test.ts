@@ -39,7 +39,7 @@ for (const backend of backends) {
       } else {
         await db.reset();
       }
-      await db.db.insert(s.clans).values({ id: 2, slug: "beta", name: "Beta" }).run();
+      await db.db.insert(s.clans).values({ id: 2, name: "Beta" }).run();
       await db.db
         .insert(s.users)
         .values({ clanId: 1, name: "Admin", isAdmin: true, loginEnabled: true })
@@ -60,7 +60,7 @@ for (const backend of backends) {
       expect(user).toMatchObject({ isKiosk: true, systemAccount: true, loginEnabled: false });
       expect(user?.passwordHash).toBeNull();
 
-      const match = await kiosk.findPairingDevice(db.db, created.credential.code, "default");
+      const match = await kiosk.findPairingDevice(db.db, created.credential.code);
       expect(match?.device.id).toBe(created.device.id);
 
       const members = await admin.listMembers(db.db, 1);
@@ -79,7 +79,10 @@ for (const backend of backends) {
         /not found/i
       );
       expect(await kiosk.listKioskDevices(db.db, 2)).toEqual([]);
-      expect(await kiosk.findPairingDevice(db.db, created.credential.token, "beta")).toBeNull();
+      expect(await kiosk.findPairingDevice(db.db, created.credential.token)).toMatchObject({
+        clanId: 1,
+        device: { id: created.device.id },
+      });
     });
 
     it("renames without invalidating the credential and audits the change", async () => {
@@ -87,7 +90,7 @@ for (const backend of backends) {
       const renamed = await kiosk.renameKioskDevice(db.db, created.device.id, "Porch", 1, 1);
       expect(renamed.label).toBe("Porch");
       expect(
-        (await kiosk.findPairingDevice(db.db, created.credential.token, "default"))?.device.id
+        (await kiosk.findPairingDevice(db.db, created.credential.token))?.device.id
       ).toBe(created.device.id);
       const entries = await listClanAuditEntries(db.db, 1, {
         action: "clan.kiosk_device.rename",
@@ -104,15 +107,15 @@ for (const backend of backends) {
 
     it("regenerates credentials while keeping paired status", async () => {
       const created = await kiosk.createKioskDevice(db.db, { label: "Kitchen" }, 1, 1);
-      const paired = await kiosk.consumePairingCredential(db.db, created.credential.token, "default");
+      const paired = await kiosk.consumePairingCredential(db.db, created.credential.token);
       expect(paired).toMatchObject({ userId: created.device.userId, deviceId: created.device.id });
-      expect(await kiosk.findPairingDevice(db.db, created.credential.token, "default")).toBeNull();
+      expect(await kiosk.findPairingDevice(db.db, created.credential.token)).toBeNull();
 
       const regenerated = await kiosk.regenerateKioskDevice(db.db, created.device.id, 1, 1);
       expect(regenerated.device.status).toBe("paired");
       expect(regenerated.credential.token).not.toBe(created.credential.token);
       expect(
-        (await kiosk.findPairingDevice(db.db, regenerated.credential.token, "default"))?.device.id
+        (await kiosk.findPairingDevice(db.db, regenerated.credential.token))?.device.id
       ).toBe(created.device.id);
       const entries = await listClanAuditEntries(db.db, 1, {
         action: "clan.kiosk_device.regenerate",
@@ -127,10 +130,23 @@ for (const backend of backends) {
         .set({ expiresAt: "2000-01-01T00:00:00Z" })
         .where(eq(s.kioskDevices.id, created.device.id))
         .run();
-      expect(await kiosk.findPairingDevice(db.db, created.credential.token, "default")).toBeNull();
+      expect(await kiosk.findPairingDevice(db.db, created.credential.token)).toBeNull();
       expect(
-        await kiosk.consumePairingCredential(db.db, created.credential.token, "default")
+        await kiosk.consumePairingCredential(db.db, created.credential.token)
       ).toBeNull();
+    });
+
+    it("rejects invalid tokens and cannot reuse a consumed credential", async () => {
+      expect(await kiosk.findPairingDevice(db.db, "not-a-token")).toBeNull();
+      expect(await kiosk.consumePairingCredential(db.db, "zzzzzzzzzzzzzzzzzz")).toBeNull();
+
+      const created = await kiosk.createKioskDevice(db.db, { label: "Kitchen" }, 1, 1);
+      expect(await kiosk.consumePairingCredential(db.db, created.credential.token)).toMatchObject({
+        clanId: 1,
+        userId: created.device.userId,
+        deviceId: created.device.id,
+      });
+      expect(await kiosk.consumePairingCredential(db.db, created.credential.token)).toBeNull();
     });
 
     it("blocks creation, regeneration, and pairing while restricted but allows revocation", async () => {
@@ -148,7 +164,7 @@ for (const backend of backends) {
         /restricted/i
       );
       await expect(
-        kiosk.consumePairingCredential(db.db, created.credential.token, "default")
+        kiosk.consumePairingCredential(db.db, created.credential.token)
       ).rejects.toThrow(/restricted/i);
       expect((await kiosk.revokeKioskDevice(db.db, created.device.id, 1, 1)).status).toBe(
         "revoked"
@@ -157,7 +173,7 @@ for (const backend of backends) {
 
     it("revokes devices and rejects their sessions", async () => {
       const created = await kiosk.createKioskDevice(db.db, { label: "Kitchen" }, 1, 1);
-      await kiosk.consumePairingCredential(db.db, created.credential.token, "default");
+      await kiosk.consumePairingCredential(db.db, created.credential.token);
       expect(await kiosk.assertKioskDeviceSession(db.db, created.device.id, 1)).toBe(true);
 
       const revoked = await kiosk.revokeKioskDevice(db.db, created.device.id, 1, 1);

@@ -34,11 +34,11 @@ import { initStorage, storage } from "./web/storage.js";
 import { createR2Storage } from "./core/storage-r2.js";
 import { isPhotoKeyForClan } from "./core/storage.js";
 import { createSecurity, getScope, toAuthRow } from "./web/helpers.js";
-import { clanSlugFromPath, hasValidSession, resolveEntryClan } from "./web/landing.js";
+import { hasValidSession } from "./web/landing.js";
 import { initSecurity } from "./web/security.js";
 import { changeLog } from "./core/changes.js";
-import { initConfig } from "./core/config.js";
-import { ensureTenantSchema } from "./core/tenant-migration.js";
+import { getConfig, initConfig } from "./core/config.js";
+import { ensureTenantSchema, preflightEmailIdentity } from "./core/tenant-migration.js";
 import { ensureOperatorBootstrap } from "./core/operators.js";
 import { getContainerDb, initContainerDb } from "./core/container-db.js";
 import { hashPassword, memberEnabledModules, publicUser } from "./core/auth.js";
@@ -73,9 +73,9 @@ export interface Env {
   SESSION_SECRET: string;
   ADMIN_NAME?: string;
   ADMIN_PASSWORD?: string;
+  ADMIN_EMAIL?: string;
   RESEND_API_KEY?: string;
   GOOGLE_API_KEY?: string;
-  CLAN_SLUG?: string;
   CLAN_NAME?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
@@ -189,14 +189,17 @@ async function ensureAdmin(env: Env): Promise<void> {
 
   const name = env.ADMIN_NAME || "Admin";
   const password = env.ADMIN_PASSWORD || randomPassword();
-  await env.CLANBOARD.prepare("INSERT INTO users (name, is_admin, password_hash) VALUES (?, 1, ?)")
-    .bind(name, hashPassword(password))
+  const email = getConfig().defaultClan.adminEmail;
+  await env.CLANBOARD.prepare(
+    "INSERT INTO users (name, email, login_enabled, is_admin, password_hash) VALUES (?, ?, 1, 1, ?)"
+  )
+    .bind(name, email, hashPassword(password))
     .run();
 
   if (env.ADMIN_PASSWORD) {
-    console.log(`[bootstrap] created initial admin "${name}" — sign in with the ADMIN_PASSWORD secret`);
+    console.log(`[bootstrap] created initial admin "${name}" (${email}) — sign in with the ADMIN_PASSWORD secret`);
   } else {
-    console.log(`[bootstrap] created initial admin "${name}" with a generated temporary password: ${password}`);
+    console.log(`[bootstrap] created initial admin "${name}" (${email}) with a generated temporary password: ${password}`);
     console.log("[bootstrap] set the ADMIN_PASSWORD secret next time for a password you already know");
   }
 }
@@ -214,6 +217,7 @@ async function ensureApp(env: Env): Promise<void> {
     // one statement at a time, idempotently (D1 persists between cold starts,
     // so plain CREATE TABLE would explode the second time it ran).
     const migratable = d1Raw(env.CLANBOARD);
+    await preflightEmailIdentity(migratable);
     await applyMigrationStatements(migratable, migrationStatementsFromText(D1_SCHEMA), {
       idempotent: true,
     });
@@ -349,16 +353,8 @@ export default {
       const target = (await hasValidSession(request.headers.get("Cookie"), env.SESSION_SECRET)) ? "/" : "/home";
       return env.ASSETS.fetch(new URL(target, url).toString()) as unknown as Response;
     }
-    if (clanSlugFromPath(url.pathname) && (request.method === "GET" || request.method === "HEAD")) {
-      await ensureApp(env);
-      const result = await resolveEntryClan(
-        getContainerDb(),
-        url.pathname,
-        request.headers.get("Cookie"),
-        env.SESSION_SECRET
-      );
-      if (result.status !== 200) return new Response("Not found", { status: result.status });
-      return env.ASSETS.fetch(new URL("/", url).toString()) as unknown as Response;
+    if (url.pathname.startsWith("/c/") && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response("Not found", { status: 404 });
     }
     await ensureApp(env);
     return app!.fetch(request, env);

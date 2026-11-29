@@ -25,12 +25,21 @@ afterAll(async () => {
 
 async function seedUser(
   db: TestDatabase,
-  opts: { name?: string; is_admin?: boolean; role_id?: number | null; withPassword?: string } = {}
+  opts: {
+    name?: string;
+    email?: string;
+    login_enabled?: boolean;
+    is_admin?: boolean;
+    role_id?: number | null;
+    withPassword?: string;
+  } = {}
 ) {
   const [u] = await db.db
     .insert(s.users)
     .values({
       name: opts.name ?? "Ada",
+      email: opts.email ?? null,
+      loginEnabled: opts.login_enabled ?? false,
       isAdmin: opts.is_admin ?? false,
       roleId: opts.role_id ?? null,
       passwordHash: opts.withPassword ? hashPassword(opts.withPassword) : null,
@@ -92,38 +101,61 @@ for (const backend of backends) {
     });
 
     it("verifyCredentials returns the user row on success", async () => {
-      const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
-      const row = await auth.verifyCredentials(db.db, "Admin", "secret");
+      const admin = await seedUser(db, {
+        name: "Admin",
+        email: "admin@example.test",
+        login_enabled: true,
+        is_admin: true,
+        withPassword: "secret",
+      });
+      const row = await auth.verifyCredentials(db.db, "Admin@Example.test", "secret");
       expect(row.id).toBe(admin.id);
       expect(row.is_admin).toBeTruthy();
       expect(row.password_hash).toBeTruthy();
     });
 
-    it("rejects bad password, unknown user, missing fields, and hash-less users", async () => {
-      await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
-      await seedUser(db, { name: "HashLess" });
+    it("rejects bad password, unknown email, missing fields, and hash-less users", async () => {
+      await seedUser(db, {
+        name: "Admin",
+        email: "admin@example.test",
+        login_enabled: true,
+        is_admin: true,
+        withPassword: "secret",
+      });
+      await seedUser(db, {
+        name: "HashLess",
+        email: "hashless@example.test",
+        login_enabled: true,
+      });
 
-      await expect(auth.verifyCredentials(db.db, "Admin", "wrong")).rejects.toMatchObject({
-        status: 401,
-      });
-      await expect(auth.verifyCredentials(db.db, "ghost", "secret")).rejects.toMatchObject({
-        status: 401,
-      });
+      await expect(
+        auth.verifyCredentials(db.db, "admin@example.test", "wrong")
+      ).rejects.toMatchObject({ status: 401 });
+      await expect(
+        auth.verifyCredentials(db.db, "ghost@example.test", "secret")
+      ).rejects.toMatchObject({ status: 401 });
       await expect(auth.verifyCredentials(db.db, undefined, "secret")).rejects.toMatchObject({
         status: 400,
       });
-      await expect(auth.verifyCredentials(db.db, "admin", undefined)).rejects.toMatchObject({
-        status: 400,
-      });
-      // No password_hash set → invalid credentials, not a crash
-      await expect(auth.verifyCredentials(db.db, "HashLess", "secret")).rejects.toMatchObject({
-        status: 401,
-      });
+      await expect(
+        auth.verifyCredentials(db.db, "admin@example.test", undefined)
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        auth.verifyCredentials(db.db, "hashless@example.test", "secret")
+      ).rejects.toMatchObject({ status: 401 });
     });
 
-    it("name matching is exact (binary collation), like the container", async () => {
-      await seedUser(db, { name: "Admin", withPassword: "secret" });
-      await expect(auth.verifyCredentials(db.db, "admin", "secret")).rejects.toMatchObject({
+    it("email matching is normalized while display names are ignored", async () => {
+      await seedUser(db, {
+        name: "Admin",
+        email: "admin@example.test",
+        login_enabled: true,
+        withPassword: "secret",
+      });
+      await expect(auth.verifyCredentials(db.db, "admin@example.test", "secret")).resolves.toMatchObject({
+        name: "Admin",
+      });
+      await expect(auth.verifyCredentials(db.db, "Admin", "secret")).rejects.toMatchObject({
         status: 401,
       });
     });
@@ -170,10 +202,14 @@ for (const backend of backends) {
     it("getMePayload for an admin: family_name + all modules + full caps", async () => {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       await seedModules(db, ["dashboard", "tasks", "meal-plan", "lists", "admin", "calendar"]);
-      await db.db.insert(s.settings).values({ key: "family_name", value: "Lundstedt" }).run();
+      await db.db.insert(s.settings).values([
+        { key: "family_name", value: "Lundstedt" },
+        { key: "speech_rate", value: "0.8" },
+      ]).run();
 
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
       expect(me.family_name).toBe("Lundstedt");
+      expect(me.speech_rate).toBe(0.8);
       expect(me.clan_id).toBe(1);
       expect(me.enabled_modules.sort()).toEqual([
         "admin",
@@ -203,6 +239,7 @@ for (const backend of backends) {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
       expect(me.family_name).toBe("Clanboard");
+      expect(me.speech_rate).toBe(1);
     });
 
     it("getMePayload reports suspension and trial expiry for member notices", async () => {

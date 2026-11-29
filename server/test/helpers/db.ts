@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { migrationStatements as coreMigrationStatements } from "../../src/core/migrations.js";
-import { ensureTenantSchema } from "../../src/core/tenant-migration.js";
+import { applyMigrationStatements } from "../../src/core/migrations.js";
+import { ensureTenantSchema, preflightEmailIdentity } from "../../src/core/tenant-migration.js";
 import { ensureTaskOccurrencesTable } from "../../src/modules/tasks/task-occurrences-table.js";
 import { ensureTaskSchemaCleanup } from "../../src/modules/tasks/task-schema-cleanup.js";
 import { ensureListItemsColumns } from "../../src/modules/lists/list-items-columns.js";
@@ -78,8 +78,13 @@ export async function makeSqliteDatabase(
 ): Promise<TestDatabase> {
   const raw = new Database(file);
   if (migrate) {
-    for (const stmt of await coreMigrationStatements()) raw.exec(stmt);
-    await ensureTenantSchema(raw);
+    await preflightEmailIdentity(raw as unknown as import("../../src/core/migrations.js").MigratableDatabase);
+    await applyMigrationStatements(
+      raw as unknown as import("../../src/core/migrations.js").MigratableDatabase,
+      "drizzle",
+      { idempotent: true }
+    );
+    await ensureTenantSchema(raw as unknown as import("../../src/core/migrations.js").MigratableDatabase);
     // The container boots via initModules → module migrate(); the tasks module
     // applies the guarded task_occurrences rebuild (nullable completed_at) that
     // the schema migrations can't express, so mirror it here for parity.
@@ -98,7 +103,7 @@ export async function makeSqliteDatabase(
     raw.exec(disableFk);
     for (const table of ALL_TABLES) raw.exec(`DELETE FROM ${table}`);
     raw.exec(enableFk);
-    await ensureTenantSchema(raw);
+    await ensureTenantSchema(raw as unknown as import("../../src/core/migrations.js").MigratableDatabase);
   };
 
   return {
@@ -172,9 +177,8 @@ export async function makeD1Database(): Promise<TestDatabase> {
       }) as unknown,
   } as unknown as MigratableDatabase;
   if (!d1Migrated) {
-    for (const stmt of await coreMigrationStatements()) {
-      await (d1Sql.prepare(stmt) as { run(): Promise<unknown> }).run();
-    }
+    await preflightEmailIdentity(d1Sql);
+    await applyMigrationStatements(d1Sql, "drizzle", { idempotent: true });
     await ensureTenantSchema(d1Sql);
     // Same module-migrate parity as the sqlite harness (see makeSqliteDatabase).
     await ensureTaskOccurrencesTable(d1Sql);

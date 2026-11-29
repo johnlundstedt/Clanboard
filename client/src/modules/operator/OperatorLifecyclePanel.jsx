@@ -6,12 +6,16 @@ import {
   getOperatorClanLifecycle,
 } from "../../api.js";
 
-function downloadJson(data, slug) {
+function downloadJson(data, clanId, clanName) {
+  const label = String(clanId ?? clanName ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "") || "clan";
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `clanboard-${slug || "clan"}-export.json`;
+  link.download = `clanboard-${label}-export.json`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -92,7 +96,7 @@ export default function OperatorLifecyclePanel({ clanId, clanName, onDeleted }) 
               () => exportOperatorClan(clanId, { reason, override }),
               "Export ready."
             );
-            if (data) downloadJson(data, clanName);
+            if (data) downloadJson(data, clanId, clanName);
           }}
         >
           Export

@@ -6,7 +6,7 @@ import {
   listOperatorClans,
 } from "../src/core/operator-portfolio.js";
 import { signupClan } from "../src/core/signup.js";
-import { billingIdentities, clans, instanceOperators } from "../src/schema.js";
+import { billingIdentities, clans, instanceOperators, users } from "../src/schema.js";
 import { closeD1, makeD1Database, makeSqliteDatabase, type TestDatabase } from "./helpers/db.js";
 
 const backends = [
@@ -49,18 +49,25 @@ for (const backend of backends) {
     async function setup() {
       const alpha = await signupClan(db.db, {
         clan_name: "Alpha",
-        slug: "alpha",
         billing_email: "alpha@example.com",
         admin_name: "Alice",
         password: "Strong!Pass1",
       });
       const gamma = await signupClan(db.db, {
         clan_name: "Gamma",
-        slug: "gamma",
         billing_email: "gamma@example.com",
         admin_name: "Gina",
         password: "Strong!Pass1",
       });
+      await db.db
+        .insert(users)
+        .values({
+          clanId: alpha.clan.id,
+          name: "Helper",
+          email: "helper@alpha.test",
+          loginEnabled: true,
+        })
+        .run();
       await db.db
         .update(clans)
         .set({ billingStatus: "active", statusReason: "healthy", billingStatusChangedAt: now })
@@ -95,21 +102,20 @@ for (const backend of backends) {
 
       const rows = await listOperatorClans(db.db, operator.id);
 
-      expect(rows.map((row) => row.slug)).toEqual(expect.arrayContaining(["alpha", "gamma"]));
+      expect(rows.map((row) => row.name)).toEqual(["My Clan", "Alpha", "Gamma"]);
+      expect(rows.every((row) => !("slug" in row))).toBe(true);
       expect(rows).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             name: "Alpha",
-            slug: "alpha",
             owner: expect.objectContaining({ name: "Alice", email: "alpha@example.com" }),
             billing_status: "active",
             plan: "monthly",
             support_note: "healthy",
-            usage: expect.objectContaining({ members: 1, memberQuota: 10 }),
+            usage: expect.objectContaining({ members: 2, memberQuota: 10 }),
           }),
           expect.objectContaining({
             name: "Gamma",
-            slug: "gamma",
             billing_status: "canceled",
             plan: "yearly",
             support_note: "support hold",
@@ -118,17 +124,32 @@ for (const backend of backends) {
       );
     });
 
-    it("filters by query, status, and plan", async () => {
-      const { operator } = await setup();
+    it("filters by clan name, owner, billing email, member email, status, and plan", async () => {
+      const { alpha, operator } = await setup();
+      await db.db
+        .update(billingIdentities)
+        .set({ email: "billing-alpha@example.com" })
+        .where(eq(billingIdentities.clanId, alpha.clan.id))
+        .run();
 
-      expect(await listOperatorClans(db.db, operator.id, { query: "gamma" })).toMatchObject([
-        { slug: "gamma" },
-      ]);
+      for (const query of [
+        "gamma",
+        "Alpha",
+        "billing-alpha@example.com",
+        "alpha@example.com",
+        "Alice",
+        "helper@alpha.test",
+      ]) {
+        const expectedName = query === "gamma" ? "Gamma" : "Alpha";
+        expect(await listOperatorClans(db.db, operator.id, { query })).toMatchObject([
+          { name: expectedName },
+        ]);
+      }
       expect(await listOperatorClans(db.db, operator.id, { status: "canceled" })).toMatchObject([
-        { slug: "gamma" },
+        { name: "Gamma" },
       ]);
       expect(await listOperatorClans(db.db, operator.id, { plan: "monthly" })).toMatchObject([
-        { slug: "alpha" },
+        { name: "Alpha" },
       ]);
     });
 
@@ -138,13 +159,14 @@ for (const backend of backends) {
       const detail = await getOperatorClanDetail(db.db, operator.id, alpha.clan.id);
 
       expect(detail).toMatchObject({
+        clan: { id: alpha.clan.id, name: "Alpha" },
         status: "active",
         plan: "monthly",
         status_reason: "healthy",
         billing_email: "alpha@example.com",
         verified: true,
         owner: { name: "Alice", email: "alpha@example.com" },
-        usage: { members: 1, tasks: 0, lists: 0, calendars: 0 },
+        usage: { members: 2, tasks: 0, lists: 0, calendars: 0 },
       });
     });
   });

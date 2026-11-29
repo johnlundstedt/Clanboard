@@ -40,12 +40,13 @@ for (const backend of backends) {
       } else {
         await db.reset();
       }
-      await db.db.insert(clans).values({ id: 2, slug: "smiths", name: "Smiths" }).run();
+      await db.db.insert(clans).values({ id: 2, name: "Smiths" }).run();
       const [user] = await db.db
         .insert(users)
         .values({
           clanId: 2,
           name: "Ada",
+          email: "ada@example.com",
           loginEnabled: true,
           passwordHash: hashPassword("correct-horse"),
         })
@@ -124,9 +125,9 @@ for (const backend of backends) {
       await db.db
         .insert(clans)
         .values([
-          { id: 3, slug: "suspended", name: "Suspended" },
-          { id: 4, slug: "disabled", name: "Disabled" },
-          { id: 5, slug: "expired", name: "Expired" },
+          { id: 3, name: "Suspended" },
+          { id: 4, name: "Disabled" },
+          { id: 5, name: "Expired" },
         ])
         .run();
       await db.db
@@ -224,8 +225,8 @@ for (const backend of backends) {
       const authApp = new Hono();
       authApp.post("/login", (c) =>
         respond(c, async () => {
-          const body = (await c.req.json()) as { name: string; password: string };
-          const user = await verifyCredentials(db.db, body.name, body.password, 2);
+          const body = (await c.req.json()) as { email: string; password: string };
+          const user = await verifyCredentials(db.db, body.email, body.password);
           await assertClanEnabled(db.db, user.clan_id ?? 1);
           return { ok: true };
         })
@@ -234,7 +235,7 @@ for (const backend of backends) {
         authApp.request("/login", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: "Ada", password: "correct-horse" }),
+          body: JSON.stringify({ email: "ada@example.com", password: "correct-horse" }),
         });
 
       await db.db

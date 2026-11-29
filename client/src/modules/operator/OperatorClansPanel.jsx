@@ -85,7 +85,7 @@ export default function OperatorClansPanel({ onImpersonated }) {
         {rows.map((row) => (
           <div className="row" key={row.id}>
             <button type="button" onClick={() => inspect(row.id)}>{row.name}</button>
-            <span className="small muted">/{row.slug}</span>
+            <span className="small muted">#{row.id}</span>
             <span className="small muted">{row.owner?.name || "—"}</span>
             <span className="badge">{row.billing_status}</span>
             <span className="small muted">{row.plan}</span>

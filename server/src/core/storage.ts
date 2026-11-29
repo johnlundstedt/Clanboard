@@ -91,10 +91,10 @@ export function parsePhotoDataUrl(dataUrl: unknown): ParsedPhoto {
 // the upload-serving routes.
 export function photoKey(clanId: number, name: unknown, ext: string): string {
   if (!Number.isInteger(clanId) || clanId <= 0) throw badRequest("Invalid clan id");
-  const slug =
+  const hint =
     String(name || "photo").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") ||
     "photo";
-  return `clan/${clanId}/${Date.now()}-${slug}.${ext}`;
+  return `clan/${clanId}/${Date.now()}-${hint}.${ext}`;
 }
 
 export function isPhotoKeyForClan(key: string, clanId: number): boolean {

@@ -1,6 +1,6 @@
 export interface AppConfig {
   defaultClan: {
-    slug: string;
+    adminEmail: string;
     name: string;
   };
   stripe: {
@@ -37,7 +37,7 @@ export interface AppConfig {
 export type ConfigSource = object;
 
 const DEFAULTS = {
-  clanSlug: "default",
+  adminEmail: "admin@clanboard.local",
   clanName: "My Clan",
   trialDays: 30,
   inviteTtlHours: 72,
@@ -99,7 +99,7 @@ function nonNegativeInt(source: ConfigSource, name: string, fallback: number): n
 export function loadConfig(source: ConfigSource): AppConfig {
   return {
     defaultClan: {
-      slug: text(source, "CLAN_SLUG", DEFAULTS.clanSlug).toLowerCase(),
+      adminEmail: text(source, "ADMIN_EMAIL", DEFAULTS.adminEmail).toLowerCase(),
       name: text(source, "CLAN_NAME", DEFAULTS.clanName),
     },
     stripe: {

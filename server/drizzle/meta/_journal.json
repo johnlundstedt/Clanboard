@@ -120,6 +120,34 @@
       "when": 1795784639395,
       "tag": "0016_overconfident_quentin_quire",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1795839839724,
+      "tag": "0017_lively_blazing_skull",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1795839927164,
+      "tag": "0018_far_lady_bullseye",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1795840670233,
+      "tag": "0019_numerous_starfox",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1795926904072,
+      "tag": "0020_lively_silver_fox",
+      "breakpoints": true
     }
   ]
 }

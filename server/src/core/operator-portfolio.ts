@@ -78,7 +78,6 @@ export async function listOperatorClans(
     .select({
       id: clans.id,
       name: clans.name,
-      slug: clans.slug,
       operationalStatus: clans.operationalStatus,
       billingStatus: clans.billingStatus,
       statusReason: clans.statusReason,
@@ -99,11 +98,15 @@ export async function listOperatorClans(
   const results: Array<Record<string, unknown>> = [];
   for (const row of rows) {
     const owner = await getClanOwner(db, row.id);
+    const loginEmails = await db
+      .select({ email: users.email })
+      .from(users)
+      .where(eq(users.clanId, row.id))
+      .all();
     const usage = await usageFor(db, row.id);
     const item = {
       id: row.id,
       name: row.name,
-      slug: row.slug,
       operational_status: row.operationalStatus,
       billing_status: row.billingStatus,
       status_reason: row.statusReason,
@@ -117,7 +120,13 @@ export async function listOperatorClans(
       },
       usage,
     };
-    const haystack = [row.name, row.slug, row.billingEmail, owner?.name, owner?.email]
+    const haystack = [
+      row.name,
+      row.billingEmail,
+      owner?.name,
+      owner?.email,
+      ...loginEmails.map((entry) => entry.email),
+    ]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
@@ -137,8 +146,14 @@ export async function getOperatorClanDetail(
 ) {
   await assertOperator(db, operatorId);
   const summary = await getBillingSummary(db, clanId, input);
+  const clan = await db
+    .select({ id: clans.id, name: clans.name })
+    .from(clans)
+    .where(eq(clans.id, clanId))
+    .get();
   return {
     ...summary,
+    clan: { id: clan!.id, name: clan!.name },
     owner: await getClanOwner(db, clanId),
     usage: await usageFor(db, clanId),
   };

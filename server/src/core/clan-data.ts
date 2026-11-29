@@ -266,7 +266,6 @@ export async function operatorDeleteClan(db: DbClient, clanId: number, input: Li
     targetId: clanId,
     reason: input.reason,
     oldValues: {
-      slug: clan.slug,
       name: clan.name,
       deleted_at: clan.deletedAt,
       grace_ended: status.graceEnded,

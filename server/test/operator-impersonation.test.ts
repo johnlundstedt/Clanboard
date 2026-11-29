@@ -49,10 +49,13 @@ for (const backend of backends) {
       } else {
         await db.reset();
       }
-      await db.db.insert(clans).values([
-        { id: 2, slug: "smiths", name: "Smiths" },
-        { id: 3, slug: "others", name: "Others" },
-      ]).run();
+      await db.db
+        .insert(clans)
+        .values([
+          { id: 2, name: "Smiths" },
+          { id: 3, name: "Others" },
+        ])
+        .run();
       await db.db
         .insert(billingIdentities)
         .values({
@@ -71,6 +74,7 @@ for (const backend of backends) {
         .values({
           clanId: 2,
           name: "Ada",
+          email: "ada@smiths.test",
           isAdmin: true,
           loginEnabled: true,
           passwordHash: hashPassword("Strong!Pass1"),
@@ -82,6 +86,10 @@ for (const backend of backends) {
         .values({ clanId: 3, name: "Foreign", isAdmin: true })
         .returning()
         .all();
+      await db.db
+        .insert(users)
+        .values({ clanId: 2, name: "No Login", email: "nolg@smiths.test", isAdmin: true })
+        .run();
       operatorId = operator.id;
       adminId = admin.id;
       initContainerDb(db.db);
@@ -118,7 +126,7 @@ for (const backend of backends) {
         clan_id: 2,
         user_id: adminId,
       });
-      expect(result.clan.slug).toBe("smiths");
+      expect(result.clan).toEqual({ id: 2, name: "Smiths" });
 
       const audit = await db.db.select().from(auditEntries).all();
       expect(audit).toHaveLength(1);
@@ -159,6 +167,14 @@ for (const backend of backends) {
         startOperatorImpersonation(db.db, 2, operatorId, {
           reason: "cross clan",
           userId: foreign!.id,
+        })
+      ).rejects.toMatchObject({ status: 404 });
+
+      const noLogin = await db.db.select().from(users).where(eq(users.name, "No Login")).get();
+      await expect(
+        startOperatorImpersonation(db.db, 2, operatorId, {
+          reason: "not login capable",
+          userId: noLogin!.id,
         })
       ).rejects.toMatchObject({ status: 404 });
 

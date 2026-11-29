@@ -23,8 +23,8 @@ it("rolls enforcement back on a copied database without changing stored content"
     source = await makeSqliteDatabase(sourcePath);
     await source.db
       .insert(s.clans)
-      .values({ id: 1, slug: "one", name: "One" })
-      .onConflictDoUpdate({ target: s.clans.id, set: { slug: "one", name: "One" } })
+      .values({ id: 1, name: "One" })
+      .onConflictDoUpdate({ target: s.clans.id, set: { name: "One" } })
       .run();
     await moderation.addGlobalBlockTerm(source.db, { type: "operator", id: 1 }, "d4mn");
     await expect(clansCore.setClanName(source.db, 1, "D4MN family")).rejects.toMatchObject({

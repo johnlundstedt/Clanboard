@@ -39,16 +39,8 @@ for (const backend of backends) {
     });
 
     async function seed() {
-      const smiths = await db.db
-        .insert(clans)
-        .values({ slug: "smiths", name: "Smiths" })
-        .returning()
-        .get();
-      const other = await db.db
-        .insert(clans)
-        .values({ slug: "other", name: "Other" })
-        .returning()
-        .get();
+      const smiths = await db.db.insert(clans).values({ name: "Smiths" }).returning().get();
+      const other = await db.db.insert(clans).values({ name: "Other" }).returning().get();
       const admin = await db.db
         .insert(users)
         .values({
@@ -90,17 +82,16 @@ for (const backend of backends) {
 
       const accepted = await acceptInvite(db.db, {
         token: invite.token,
-        slug: smiths.slug,
         name: "Grace",
         password,
       });
-      expect(accepted.clan).toMatchObject({ id: smiths.id, slug: "smiths" });
+      expect(accepted.clan).toEqual({ id: smiths.id, name: "Smiths" });
       expect(accepted.user).toMatchObject({
         name: "Grace",
         email: "grace@example.com",
         is_admin: false,
       });
-      expect(await verifyCredentials(db.db, "Grace", password, smiths.id)).toMatchObject({
+      expect(await verifyCredentials(db.db, "grace@example.com", password)).toMatchObject({
         clan_id: smiths.id,
       });
 
@@ -112,24 +103,14 @@ for (const backend of backends) {
       expect(foreignMembers).toHaveLength(0);
     });
 
-    it("rejects reused, expired, and foreign-clan invitations", async () => {
-      const { smiths, other, admin } = await seed();
+    it("rejects reused and expired invitations", async () => {
+      const { smiths, admin } = await seed();
       const reused = await createInvite(db.db, smiths.id, admin.id, {
         email: "reuse@example.com",
       });
-      await acceptInvite(db.db, {
-        token: reused.token,
-        slug: smiths.slug,
-        name: "Reuse",
-        password,
-      });
+      await acceptInvite(db.db, { token: reused.token, name: "Reuse", password });
       await expect(
-        acceptInvite(db.db, {
-          token: reused.token,
-          slug: smiths.slug,
-          name: "Reuse",
-          password,
-        })
+        acceptInvite(db.db, { token: reused.token, name: "Reuse", password })
       ).rejects.toMatchObject({ status: 400 });
 
       const expired = await createInvite(db.db, smiths.id, admin.id, {
@@ -141,29 +122,27 @@ for (const backend of backends) {
         .where(eq(invitations.id, expired.id))
         .run();
       await expect(
-        acceptInvite(db.db, {
-          token: expired.token,
-          slug: smiths.slug,
-          name: "Expired",
-          password,
-        })
+        acceptInvite(db.db, { token: expired.token, name: "Expired", password })
       ).rejects.toMatchObject({ status: 400 });
+    });
 
-      const foreign = await createInvite(db.db, smiths.id, admin.id, {
-        email: "foreign@example.com",
+    it("rejects an invitation whose email is already registered elsewhere", async () => {
+      const { smiths, other, admin } = await seed();
+      const invite = await createInvite(db.db, smiths.id, admin.id, {
+        email: "TAKEN@Example.com",
       });
+      await db.db
+        .insert(users)
+        .values({ clanId: other.id, name: "Taken", email: "taken@example.com", loginEnabled: true })
+        .run();
+
       await expect(
-        acceptInvite(db.db, {
-          token: foreign.token,
-          slug: other.slug,
-          name: "Foreign",
-          password,
-        })
-      ).rejects.toMatchObject({ status: 403 });
+        acceptInvite(db.db, { token: invite.token, name: "Taken", password })
+      ).rejects.toMatchObject({ status: 409 });
       const created = await db.db
         .select()
         .from(users)
-        .where(eq(users.email, "foreign@example.com"))
+        .where(and(eq(users.clanId, smiths.id), eq(users.email, "taken@example.com")))
         .all();
       expect(created).toHaveLength(0);
     });

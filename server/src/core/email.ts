@@ -95,7 +95,6 @@ export async function sendInviteEmail(
   db: DbClient,
   to: string,
   clanName: string,
-  slug: string,
   token: string
 ): Promise<void> {
   const base = (await siteUrl(db)).replace(/\/$/, "");
@@ -106,7 +105,7 @@ export async function sendInviteEmail(
 
 Accept the invitation:
 
-${base}/c/${slug}/invite?token=${encodeURIComponent(token)}
+${base}/invite?token=${encodeURIComponent(token)}
 
 The link expires in 72 hours.`,
   });

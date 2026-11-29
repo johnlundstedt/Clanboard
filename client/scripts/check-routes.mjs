@@ -2,42 +2,43 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { clanPath, readClanRoute } from "../src/router.js";
+import { readClanRoute } from "../src/router.js";
 
 const clientDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const rootDir = resolve(clientDir, "..");
+const srcDir = join(clientDir, "src");
 
 const cases = [
-  ["/c/smiths/signup", { slug: "smiths", view: "signup" }],
-  ["/c/smiths/login", { slug: "smiths", view: "login" }],
-  ["/c/smiths/invite/abc123", { slug: "smiths", view: "invite", token: "abc123" }],
-  ["/c/smiths/invite?token=abc123", { slug: "smiths", view: "invite", token: "abc123" }],
-  ["/c/smiths/kiosk", { slug: "smiths", view: "kiosk", pair: false }],
-  ["/c/smiths/kiosk/pair", { slug: "smiths", view: "kiosk", pair: true, token: null }],
-  [
-    "/c/smiths/kiosk/pair?token=abc123",
-    { slug: "smiths", view: "kiosk", pair: true, token: "abc123" },
-  ],
-  ["/c/smiths/billing", { slug: "smiths", view: "billing", success: false }],
-  ["/c/smiths/billing/success", { slug: "smiths", view: "billing", success: true }],
-  ["/c/smiths/admin", { slug: "smiths", view: "admin", section: null }],
-  ["/c/smiths/admin/members", { slug: "smiths", view: "admin", section: "members" }],
-  ["/operator", { slug: null, view: "operator" }],
+  ["/", "", { view: "home", token: null }],
+  ["/login", "", { view: "login", token: null }],
+  ["/signup", "", { view: "signup", token: null }],
+  ["/invite", "?token=abc123", { view: "invite", token: "abc123" }],
+  ["/kiosk", "", { view: "kiosk", pair: false, token: null }],
+  ["/kiosk/pair", "", { view: "kiosk", pair: true, token: null }],
+  ["/kiosk/pair", "?token=abc123", { view: "kiosk", pair: true, token: "abc123" }],
+  ["/billing", "", { view: "billing", success: false, token: null }],
+  ["/billing/success", "", { view: "billing", success: true, token: null }],
+  ["/admin", "", { view: "admin", section: null, token: null }],
+  ["/admin/members", "", { view: "admin", section: "members", token: null }],
+  ["/operator", "", { view: "operator", token: null }],
 ];
 
-for (const [path, expected] of cases) {
-  const queryIndex = path.indexOf("?");
-  const pathname = queryIndex === -1 ? path : path.slice(0, queryIndex);
-  const search = queryIndex === -1 ? "" : path.slice(queryIndex);
-  assert.deepEqual(
-    { ...readClanRoute(pathname, search), ...expected },
-    readClanRoute(pathname, search),
-    `route ${path}`
-  );
+for (const [pathname, search, expected] of cases) {
+  assert.deepEqual(readClanRoute(pathname, search), expected, `route ${pathname}${search}`);
 }
 
-assert.equal(clanPath("smiths", "admin", "members"), "/c/smiths/admin/members");
-assert.equal(clanPath("smiths"), "/c/smiths/");
+for (const pathname of ["/c/smiths/login", "/c/smiths", "/unknown", "/billing/unknown"]) {
+  assert.equal(readClanRoute(pathname).view, "notfound", `legacy route ${pathname}`);
+}
+
+const routerSource = readFileSync(join(srcDir, "router.js"), "utf8");
+const routerTypes = readFileSync(join(srcDir, "router.d.ts"), "utf8");
+const appSource = readFileSync(join(srcDir, "App.jsx"), "utf8");
+assert(!/\/c\//.test(routerSource));
+assert(!/\/c\//.test(routerTypes));
+assert(!/\/c\//.test(appSource));
+assert(!/clanPath/.test(routerSource));
+assert(!/clanPath/.test(routerTypes));
+assert(!/clan_slug|clanSlug|route\.slug/.test(appSource));
 
 const indexHtml = readFileSync(join(clientDir, "dist", "index.html"), "utf8");
 assert(indexHtml.includes('id="root"'));
@@ -53,10 +54,7 @@ assert(viteConfig.includes('navigateFallback: "/index.html"'));
 assert(viteConfig.includes("/^\\/api\\//"));
 assert(viteConfig.includes("/^\\/uploads\\//"));
 
-const serverEntry = readFileSync(join(rootDir, "server", "src", "index.ts"), "utf8");
-assert(serverEntry.includes('app.get("/c/:slug/*"'));
-const wrangler = readFileSync(join(rootDir, "server", "wrangler.toml"), "utf8");
+const wrangler = readFileSync(join(clientDir, "..", "server", "wrangler.toml"), "utf8");
 assert(wrangler.includes('not_found_handling = "single-page-application"'));
-assert(wrangler.includes('run_worker_first = ["/", "/c/*"]'));
 
 console.log("client routes and PWA fallback verified");

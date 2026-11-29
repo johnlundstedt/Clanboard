@@ -18,14 +18,13 @@ import {
 
 export const clans = sqliteTable("clans", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  slug: text("slug").notNull().unique(),
   name: text("name").notNull(),
   operationalStatus: text("operational_status").notNull().default("active"),
   billingStatus: text("billing_status").notNull().default("trialing"),
   statusReason: text("status_reason"),
   currency: text("currency").notNull().default("usd"),
-  priceMonthly: integer("price_monthly").notNull().default(1200),
-  priceYearly: integer("price_yearly").notNull().default(12000),
+  priceMonthly: integer("price_monthly").notNull().default(500),
+  priceYearly: integer("price_yearly").notNull().default(5000),
   priceOverridden: integer("price_overridden", { mode: "boolean" }).notNull().default(false),
   memberQuota: integer("member_quota"),
   calendarQuota: integer("calendar_quota"),
@@ -49,8 +48,8 @@ export const clans = sqliteTable("clans", {
 export const pricingConfig = sqliteTable("pricing_config", {
   id: integer("id").primaryKey(),
   currency: text("currency").notNull().default("usd"),
-  monthlyPrice: integer("monthly_price").notNull().default(1200),
-  yearlyPrice: integer("yearly_price").notNull().default(12000),
+  monthlyPrice: integer("monthly_price").notNull().default(500),
+  yearlyPrice: integer("yearly_price").notNull().default(5000),
   trialDays: integer("trial_days").notNull().default(30),
   memberQuota: integer("member_quota").notNull().default(10),
   calendarQuota: integer("calendar_quota").notNull().default(5),
@@ -189,7 +188,12 @@ export const kioskDevices = sqliteTable(
       .notNull()
       .default(sql`(datetime('now'))`),
   },
-  (t) => [index("idx_kiosk_devices_clan").on(t.clanId)]
+  (t) => [
+    index("idx_kiosk_devices_clan").on(t.clanId),
+    uniqueIndex("idx_kiosk_devices_token_hash")
+      .on(t.tokenHash)
+      .where(sql`${t.tokenHash} IS NOT NULL`),
+  ]
 );
 
 // ---------------------------------------------------------------------------
@@ -248,7 +252,12 @@ export const users = sqliteTable(
       .notNull()
       .default(sql`(datetime('now'))`),
   },
-  (t) => [index("idx_users_clan").on(t.clanId)]
+  (t) => [
+    index("idx_users_clan").on(t.clanId),
+    uniqueIndex("idx_users_email_unique")
+      .on(t.email)
+      .where(sql`${t.email} IS NOT NULL`),
+  ]
 );
 
 export const roleModules = sqliteTable(

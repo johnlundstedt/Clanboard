@@ -9,6 +9,8 @@ import { badRequest, notFound, unauthorized } from "./errors.js";
 import { HttpError } from "./errors.js";
 import { memberCapabilities, type LoggedInUser } from "./caps.js";
 import { memberModuleOverrides } from "./members.js";
+import { normalizeEmail } from "./email-address.js";
+import { normalizeSpeechRate } from "./speech.js";
 
 const SALT_ROUNDS = 10;
 
@@ -155,91 +157,59 @@ export async function resetPassword(
     .run();
 }
 
-// Locate a login-managed account by exact name + email (both trimmed, email
-// compared case-insensitively). Used by forgot-password; returns null for
-// admin/system/kiosk accounts or unknown combos.
 export async function findLoginUser(
   db: DbClient,
-  name: string,
-  emailAddress: string,
-  clanId?: number
+  emailAddress: unknown
 ): Promise<{ id: number; clan_id: number; email: string } | null> {
-  const user = await db
-    .select()
-    .from(users)
-    .where(
-      clanId === undefined
-        ? eq(users.name, name.trim())
-        : and(eq(users.clanId, clanId), eq(users.name, name.trim()))
-    )
-    .get();
-  if (!user || !user.email) return null;
-  const managed = !!user.loginEnabled && !user.isAdmin && !user.isKiosk && !user.systemAccount;
-  if (!managed) return null;
-  if (user.email.toLowerCase() !== emailAddress.trim().toLowerCase()) return null;
+  const email = normalizeEmail(emailAddress);
+  if (!email) return null;
+  const user = await db.select().from(users).where(eq(users.email, email)).get();
+  if (!user || !user.email || !user.loginEnabled || !user.passwordHash) return null;
   return { id: user.id, clan_id: user.clanId, email: user.email };
 }
 
-// Find a user by exact name and check the password. Throws 401 on any failure
-// so route handlers don't leak which part was wrong (same as the old handler).
-// Login-managed accounts (email login enabled, and not an admin/system/kiosk
-// account) accumulate failed attempts and lock at MAX_FAILED_ATTEMPTS. A
-// locked account throws 423, distinct from bad credentials.
 export async function verifyCredentials(
   db: DbClient,
-  name: string | undefined,
-  password: string | undefined,
-  clanId?: number
+  emailAddress: unknown,
+  password: string | undefined
 ): Promise<AuthUserRow> {
-  if (!name || !password) throw badRequest("name and password are required");
-  const user = await db
-    .select()
-    .from(users)
-    .where(
-      clanId === undefined
-        ? eq(users.name, name.trim())
-        : and(eq(users.clanId, clanId), eq(users.name, name.trim()))
-    )
-    .get();
-  if (!user) throw unauthorized("Invalid credentials");
+  if (!emailAddress || !password) throw badRequest("email and password are required");
+  const email = normalizeEmail(emailAddress);
+  if (!email) throw unauthorized("Invalid credentials");
+  const user = await db.select().from(users).where(eq(users.email, email)).get();
+  const loginCapable = !!user && !!user.email && !!user.loginEnabled && !!user.passwordHash;
+  if (!user || !loginCapable) throw unauthorized("Invalid credentials");
 
-  const managed =
-    !!user.loginEnabled && !user.isAdmin && !user.isKiosk && !user.systemAccount;
-  const valid = !!user.passwordHash && verifyPassword(password, user.passwordHash);
-
-  if (managed && user.locked) {
+  const valid = verifyPassword(password, user.passwordHash ?? null);
+  if (user.locked) {
     throw new HttpError(423, "Account is locked. Ask a parent to unlock it.");
   }
-  if (!user.passwordHash || !valid) {
-    if (managed) {
-      const attempts = (user.failedAttempts ?? 0) + 1;
-      if (attempts >= MAX_FAILED_ATTEMPTS) {
-        await db
-          .update(users)
-          .set({ failedAttempts: 0, locked: true })
-          .where(eq(users.id, user.id))
-          .run();
-        throw new HttpError(
-          423,
-          "Too many failed attempts — account locked. Ask a parent to unlock it."
-        );
-      }
+  if (!valid) {
+    const attempts = (user.failedAttempts ?? 0) + 1;
+    if (attempts >= MAX_FAILED_ATTEMPTS) {
       await db
         .update(users)
-        .set({ failedAttempts: attempts })
+        .set({ failedAttempts: 0, locked: true })
         .where(eq(users.id, user.id))
         .run();
+      throw new HttpError(
+        423,
+        "Too many failed attempts — account locked. Ask a parent to unlock it."
+      );
     }
+    await db
+      .update(users)
+      .set({ failedAttempts: attempts })
+      .where(eq(users.id, user.id))
+      .run();
     throw unauthorized("Invalid credentials");
   }
 
-  if (managed) {
-    await db
-      .update(users)
-      .set({ failedAttempts: 0 })
-      .where(eq(users.id, user.id))
-      .run();
-  }
+  await db
+    .update(users)
+    .set({ failedAttempts: 0 })
+    .where(eq(users.id, user.id))
+    .run();
 
   return {
     id: user.id,
@@ -328,8 +298,8 @@ export interface ClanStatusPayload {
 
 export interface MePayload extends PublicUser {
   family_name: string;
+  speech_rate: number;
   clan_id: number;
-  clan_slug: string;
   clan_name: string;
   enabled_modules: string[];
   caps: Record<string, Record<string, boolean>>;
@@ -405,8 +375,8 @@ export async function getMePayload(
   return {
     ...(publicUser(user) as PublicUser),
     family_name: (await getSetting(db, "family_name", clanId)) || "Clanboard",
+    speech_rate: normalizeSpeechRate(await getSetting(db, "speech_rate", clanId)),
     clan_id: clan?.id || clanId,
-    clan_slug: clan?.slug || "default",
     clan_name: clan?.name || "Clanboard",
     enabled_modules,
     caps,

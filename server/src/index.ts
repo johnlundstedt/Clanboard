@@ -8,6 +8,7 @@ import bcrypt from "bcryptjs";
 import { drizzle as drizzleFromSqlite } from "drizzle-orm/better-sqlite3";
 import { db } from "./db.js";
 import { initContainerDb } from "./core/container-db.js";
+import { applyMigrationStatements } from "./core/migrations.js";
 import { memberEnabledModules, publicUser } from "./core/auth.js";
 import { initEmailConfig } from "./core/email.js";
 import { initCalendarConfig } from "./core/calendar.js";
@@ -15,15 +16,15 @@ import { configureModeration, moderationEnabledFromEnv } from "./core/moderation
 import { createFsStorage } from "./core/storage-fs.js";
 import { isPhotoKeyForClan } from "./core/storage.js";
 import { createSecurity, getScope } from "./web/helpers.js";
-import { hasValidSession, resolveEntryClan } from "./web/landing.js";
+import { hasValidSession } from "./web/landing.js";
 import { initSecurity, security as getSecurity } from "./web/security.js";
 import { initStorage, storage } from "./web/storage.js";
 import { registerModule, initModules, mountModules, startModuleJobs, listModulesStatus } from "./modules/registry.js";
 import { setupRealtime, broadcast as rawWsBroadcast } from "./realtime.js";
 import { bindWsBroadcast } from "./web/events.js";
 import { changeLog } from "./core/changes.js";
-import { initConfig } from "./core/config.js";
-import { ensureTenantSchema } from "./core/tenant-migration.js";
+import { getConfig, initConfig } from "./core/config.js";
+import { ensureTenantSchema, preflightEmailIdentity } from "./core/tenant-migration.js";
 import { ensureOperatorBootstrap } from "./core/operators.js";
 
 import authModule from "./modules/auth/index.js";
@@ -44,6 +45,8 @@ configureModeration({ enabled: moderationEnabledFromEnv(process.env.MODERATION_E
 const cwd = process.cwd();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+await preflightEmailIdentity(db);
+await applyMigrationStatements(db, "drizzle", { idempotent: true });
 await ensureTenantSchema(db);
 
 // --- First-run bootstrap: create an admin account if there are no users ------
@@ -52,12 +55,14 @@ if (userCount === 0) {
   const name = process.env.ADMIN_NAME || "Admin";
   const password = process.env.ADMIN_PASSWORD || "admin1234";
   const hash = bcrypt.hashSync(password, 10);
+  const email = getConfig().defaultClan.adminEmail;
   db.prepare(`
-    INSERT INTO users (name, is_admin, password_hash)
-    VALUES (?, 1, ?)
-  `).run(name, hash);
+    INSERT INTO users (name, email, login_enabled, is_admin, password_hash)
+    VALUES (?, ?, 1, 1, ?)
+  `).run(name, email, hash);
   console.log("[bootstrap] Created initial admin account:");
   console.log(`  name:     ${name}`);
+  console.log(`  email:    ${email}`);
   console.log(`  password: ${password}`);
   if (!process.env.ADMIN_PASSWORD) {
     console.log("  (set ADMIN_NAME / ADMIN_PASSWORD env vars to choose your own)");
@@ -186,15 +191,7 @@ app.get("/", async (c, next) => {
   return c.html(homeContent, 200);
 });
 
-// Clan entry URLs resolve before static/SPA fallback. A signed-in user cannot
-// switch clans by changing the URL; an unknown slug gets a generic 404.
-const clanEntry = async (c: import("hono").Context) => {
-  const result = await resolveEntryClan(drizzleDb, c.req.path, c.req.header("Cookie"), secret);
-  if (result.status !== 200) return c.text("Not found", result.status);
-  return c.html(indexContent || "Clanboard API is running", 200);
-};
-app.get("/c/:slug", clanEntry);
-app.get("/c/:slug/*", clanEntry);
+app.get("/c/*", (c) => c.text("Not found", 404));
 
 app.use("/*", serveStatic({ root: publicDir }));
 

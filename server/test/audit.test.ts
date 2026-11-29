@@ -40,7 +40,7 @@ for (const backend of backends) {
       } else {
         await db.reset();
       }
-      await db.db.insert(s.clans).values({ id: 2, slug: "beta", name: "Beta" }).run();
+      await db.db.insert(s.clans).values({ id: 2, name: "Beta" }).run();
       await db.db.insert(s.auditEntries).values([
         {
           clanId: 1,

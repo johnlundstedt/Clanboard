@@ -52,14 +52,12 @@ for (const backend of backends) {
     async function setup() {
       const alpha = await signupClan(db.db, {
         clan_name: "Alpha",
-        slug: "alpha",
         billing_email: "alpha@example.com",
         admin_name: "Alice",
         password: "Strong!Pass1",
       });
       const gamma = await signupClan(db.db, {
         clan_name: "Gamma",
-        slug: "gamma",
         billing_email: "gamma@example.com",
         admin_name: "Gina",
         password: "Strong!Pass1",
@@ -92,8 +90,8 @@ for (const backend of backends) {
       expect(updated).toMatchObject({ monthly: 2500, yearly: 25000, overridden: true });
       expect(await getClanPricing(db.db, alphaId)).toMatchObject({ monthly: 2500, yearly: 25000 });
       expect(await getClanPricing(db.db, gammaId)).toMatchObject({
-        monthly: 1200,
-        yearly: 12000,
+        monthly: 500,
+        yearly: 5000,
         overridden: false,
       });
       const audit = await db.db.select().from(auditEntries).get();
@@ -106,7 +104,7 @@ for (const backend of backends) {
         targetType: "clan",
         createdAt: now,
       });
-      expect(JSON.parse(audit!.oldValues ?? "{}")).toMatchObject({ monthly: 1200, yearly: 12000 });
+      expect(JSON.parse(audit!.oldValues ?? "{}")).toMatchObject({ monthly: 500, yearly: 5000 });
       expect(JSON.parse(audit!.newValues ?? "{}")).toMatchObject({ monthly: 2500, yearly: 25000 });
     });
 

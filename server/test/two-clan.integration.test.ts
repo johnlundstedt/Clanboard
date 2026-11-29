@@ -46,11 +46,14 @@ afterAll(async () => {
   await closeD1();
 });
 
-async function fakeStripeFetch() {
-  return new Response(
-    JSON.stringify({ id: "cs_test_two_clan", url: "https://checkout.example.test/session" }),
-    { status: 200, headers: { "content-type": "application/json" } }
-  );
+function fakeStripeFetch(calls: Array<{ url: string; init: RequestInit }>) {
+  return (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return new Response(
+      JSON.stringify({ id: "cs_test_two_clan", url: "https://checkout.example.test/session" }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
 }
 
 for (const backend of backends) {
@@ -84,14 +87,12 @@ for (const backend of backends) {
     async function seedClans() {
       const alpha = await signupClan(db.db, {
         clan_name: "Alpha",
-        slug: "alpha",
         billing_email: "alpha@example.test",
         admin_name: "Alex",
         password: "S3cret!pass",
       });
       const beta = await signupClan(db.db, {
         clan_name: "Beta",
-        slug: "beta",
         billing_email: "beta@example.test",
         admin_name: "Alex",
         password: "S3cret!pass",
@@ -168,13 +169,18 @@ for (const backend of backends) {
       expect(broadcasts.at(-1)?.payload.clanId).toBe(alpha.clan.id);
 
       await assertBillingAdmin(db.db, alpha.clan.id, alpha.admin.id);
+      const stripeCalls: Array<{ url: string; init: RequestInit }> = [];
       const checkout = await createCheckoutSession(db.db, alpha.clan.id, {
         plan: "monthly",
-        successUrl: "https://app.example.test/c/alpha/billing/success",
-        cancelUrl: "https://app.example.test/c/alpha/billing",
-        fetchImpl: fakeStripeFetch as typeof fetch,
+        successUrl: "https://app.example.test/billing/success",
+        cancelUrl: "https://app.example.test/billing",
+        fetchImpl: fakeStripeFetch(stripeCalls),
       });
       expect(checkout.id).toBe("cs_test_two_clan");
+      const checkoutBody = stripeCalls[0]?.init.body as URLSearchParams;
+      expect(checkoutBody.get("success_url")).toBe("https://app.example.test/billing/success");
+      expect(checkoutBody.get("cancel_url")).toBe("https://app.example.test/billing");
+      expect(checkoutBody.toString()).not.toContain("/c/");
 
       const created = await createKioskDevice(
         db.db,
@@ -182,11 +188,7 @@ for (const backend of backends) {
         alpha.clan.id,
         alpha.admin.id
       );
-      const paired = await consumePairingCredential(
-        db.db,
-        created.credential.token,
-        "alpha"
-      );
+      const paired = await consumePairingCredential(db.db, created.credential.token);
       expect(paired?.clanId).toBe(alpha.clan.id);
       expect(await assertKioskDeviceSession(db.db, paired!.deviceId, alpha.clan.id)).toBe(true);
       expect(await assertKioskDeviceSession(db.db, paired!.deviceId, beta.clan.id)).toBe(false);
@@ -197,6 +199,15 @@ for (const backend of backends) {
       app.use("*", createSecurity(db.db, SECRET).authenticated, requireWritableClan());
       app.post("/write", (c) =>
         respond(c, async () => ({ clanId: getScope(c).clanId }))
+      );
+      app.post("/write/:clanId", (c) =>
+        respond(c, async () => {
+          const scope = getScope(c);
+          if (scope.clanId !== Number(c.req.param("clanId"))) {
+            throw Object.assign(new Error("Wrong clan"), { status: 403 });
+          }
+          return { clanId: scope.clanId };
+        })
       );
 
       const alphaRes = await app.request("/write", {
@@ -211,6 +222,11 @@ for (const backend of backends) {
       expect(await alphaRes.json()).toMatchObject({ clanId: alpha.clan.id });
       expect(betaRes.status).toBe(200);
       expect(await betaRes.json()).toMatchObject({ clanId: beta.clan.id });
+      const crossClanRes = await app.request(`/write/${beta.clan.id}`, {
+        method: "POST",
+        headers: { cookie: alphaCookie },
+      });
+      expect(crossClanRes.status).toBe(403);
 
       await db.db
         .update(clans)

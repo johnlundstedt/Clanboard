@@ -67,11 +67,11 @@ for (const backend of backends) {
       moderation.configureModeration({ enabled: true });
     });
 
-    async function seedClan(id: number, slug: string, name: string) {
+    async function seedClan(id: number, name: string) {
       await db.db
         .insert(s.clans)
-        .values({ id, slug, name })
-        .onConflictDoUpdate({ target: s.clans.id, set: { slug, name } })
+        .values({ id, name })
+        .onConflictDoUpdate({ target: s.clans.id, set: { name } })
         .run();
     }
 
@@ -106,7 +106,7 @@ for (const backend of backends) {
     });
 
     it("normalizes evasions and ignores harmless substrings", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       expect((await moderation.evaluateContent(db.db, 1, "D4MN!", "name")).allowed).toBe(false);
       expect((await moderation.evaluateContent(db.db, 1, "stuuupid", "name")).allowed).toBe(
         false
@@ -121,8 +121,8 @@ for (const backend of backends) {
     });
 
     it("respects allowlist precedence and clan scoping", async () => {
-      await seedClan(1, "one", "One");
-      await seedClan(2, "two", "Two");
+      await seedClan(1, "One");
+      await seedClan(2, "Two");
       expect((await moderation.evaluateContent(db.db, 1, "D4MN", "name")).allowed).toBe(false);
       expect((await moderation.evaluateContent(db.db, 2, "D4MN", "name")).allowed).toBe(false);
       await moderation.addClanAllowTerm(db.db, 1, { type: "member", id: 1 }, "damn");
@@ -143,7 +143,7 @@ for (const backend of backends) {
     });
 
     it("caches policy per clan and invalidates on change", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       moderation.moderationCacheStats.loads = 0;
       await moderation.evaluateContent(db.db, 1, "hello family", "name");
       await moderation.evaluateContent(db.db, 1, "welcome", "name");
@@ -154,7 +154,7 @@ for (const backend of backends) {
     });
 
     it("returns a generic field descriptor without echoing the term", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       const result = await moderation.evaluateContent(db.db, 1, "d4mn", "task_name");
       expect(result.allowed).toBe(false);
       expect(result.field).toBe("task_name");
@@ -170,7 +170,7 @@ for (const backend of backends) {
     });
 
     it("rejects long values predictably", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       const result = await moderation.evaluateContent(
         db.db,
         1,
@@ -185,7 +185,7 @@ for (const backend of backends) {
     });
 
     it("does not enforce writes while disabled", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       await moderation.addClanBlockTerm(db.db, 1, { type: "member", id: 1 }, "newterm");
       const before = await db.queryAll("SELECT COUNT(*) AS c FROM moderation_terms");
       moderation.configureModeration({ enabled: false });
@@ -196,7 +196,7 @@ for (const backend of backends) {
     });
 
     it("rejects blocked writes without partial updates", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       const admin = await seedAdmin(1, "Ada");
       const beforeAudit = await listClanAuditEntries(db.db, 1);
       await expect(clansCore.setClanName(db.db, 1, "D4MN clan")).rejects.toMatchObject({
@@ -217,7 +217,7 @@ for (const backend of backends) {
     });
 
     it("covers all moderated write paths and leaves excluded paths alone", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       const admin = await seedAdmin(1, "Ada");
       await expect(
         moderation.assertContentAllowed(db.db, 1, "d4mn", "password")
@@ -244,7 +244,6 @@ for (const backend of backends) {
       await expect(
         signupClan(db.db, {
           clan_name: "Safe family",
-          slug: "safe-family",
           billing_email: "safe@example.com",
           admin_name: "d4mn",
           password: "Password1!",
@@ -253,7 +252,6 @@ for (const backend of backends) {
       await expect(
         signupClan(db.db, {
           clan_name: "Safe family",
-          slug: "safe-family",
           billing_email: "safe@example.com",
           admin_name: "Admin",
           password: "D4mnPassword1!",
@@ -313,7 +311,7 @@ for (const backend of backends) {
     });
 
     it("audits policy changes with scoped old and new values", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       const term = await moderation.addClanAllowTerm(
         db.db,
         1,
@@ -334,7 +332,7 @@ for (const backend of backends) {
     });
 
     it("flags and refreshes external calendar text without changing stored values", async () => {
-      await seedClan(1, "one", "One");
+      await seedClan(1, "One");
       const [conn] = await db.db
         .insert(s.calendarConnections)
         .values({ clanId: 1, provider: "google", calendarId: "primary" })
@@ -372,8 +370,8 @@ for (const backend of backends) {
     });
 
     it("does not cross clan boundaries when managing policy terms", async () => {
-      await seedClan(1, "one", "One");
-      await seedClan(2, "two", "Two");
+      await seedClan(1, "One");
+      await seedClan(2, "Two");
       const term = await moderation.addClanBlockTerm(
         db.db,
         1,
@@ -409,7 +407,7 @@ describe("moderation HTTP routes", () => {
     moderation.configureModeration({ enabled: true });
     moderation.invalidateModerationCache();
 
-    await db.db.insert(s.clans).values({ id: 2, slug: "two", name: "Two" }).run();
+    await db.db.insert(s.clans).values({ id: 2, name: "Two" }).run();
     const passwordHash = await hashPassword("password1");
     const [admin] = await db.db
       .insert(s.users)

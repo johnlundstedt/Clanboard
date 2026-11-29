@@ -73,7 +73,6 @@ for (const backend of backends) {
 
     const details = {
       clan_name: "Smiths",
-      slug: "smiths",
       billing_email: "owner@example.com",
       admin_name: "Ada",
       password: "Strong!Pass1",

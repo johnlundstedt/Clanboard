@@ -1,14 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
-import { verifyCredentials } from "../src/core/auth.js";
+import { and, eq } from "drizzle-orm";
+import { memberEnabledModules, verifyCredentials } from "../src/core/auth.js";
 import { assertClanWritable, getClanAccess } from "../src/core/clan-status.js";
+import {
+  DEFAULT_MODULE_NAMES,
+  ensureDefaultModulesForAllClans,
+  type DbClient,
+} from "../src/core/db.js";
 import {
   issueVerification,
   normalizeBillingEmail,
   signupClan,
   verifyEmail,
 } from "../src/core/signup.js";
-import { billingIdentities, clans, users } from "../src/schema.js";
+import { billingIdentities, clans, modules, users } from "../src/schema.js";
 import { closeD1, makeD1Database, makeSqliteDatabase, type TestDatabase } from "./helpers/db.js";
 
 const backends = [
@@ -43,7 +48,6 @@ for (const backend of backends) {
 
     const valid = {
       clan_name: "Smiths",
-      slug: "smiths",
       billing_email: "Owner@Example.com",
       admin_name: "Ada",
       password: "S3cret!pass",
@@ -68,7 +72,8 @@ for (const backend of backends) {
     it("creates the clan, pending billing identity, and first admin together", async () => {
       const result = await signupClan(db.db, valid);
 
-      expect(result.clan).toMatchObject({ slug: "smiths", name: "Smiths" });
+      expect(result.clan).toMatchObject({ name: "Smiths" });
+      expect(result.clan).not.toHaveProperty("slug");
       expect(result.billing).toMatchObject({ email: "owner@example.com", clanId: result.clan.id });
       expect(result.admin).toMatchObject({
         name: "Ada",
@@ -91,9 +96,50 @@ for (const backend of backends) {
         trialEndsAt: null,
       });
 
-      const loggedIn = await verifyCredentials(db.db, "Ada", "S3cret!pass", result.clan.id);
+      const loggedIn = await verifyCredentials(db.db, "owner@example.com", "S3cret!pass");
       expect(loggedIn.clan_id).toBe(result.clan.id);
+
+      const moduleRows = await db.db
+        .select()
+        .from(modules)
+        .where(eq(modules.clanId, result.clan.id))
+        .all();
+      expect(moduleRows.map((m) => m.name).sort()).toEqual([...DEFAULT_MODULE_NAMES].sort());
+      expect(moduleRows.every((m) => m.enabled)).toBe(true);
+      expect(
+        (
+          await memberEnabledModules(
+            db.db,
+            { id: result.admin.id, is_admin: true, role_id: null },
+            result.clan.id
+          )
+        ).sort()
+      ).toEqual([...DEFAULT_MODULE_NAMES].sort());
       expect(await counts()).toEqual({ clans: 2, identities: 1, admins: 1 });
+    });
+
+    it("backfills missing module rows without overwriting disabled modules", async () => {
+      const result = await signupClan(db.db, valid);
+      await db.db.delete(modules).where(eq(modules.clanId, result.clan.id)).run();
+      await ensureDefaultModulesForAllClans(db.db);
+      await db.db
+        .update(modules)
+        .set({ enabled: false })
+        .where(and(eq(modules.clanId, result.clan.id), eq(modules.name, "calendar")))
+        .run();
+
+      await ensureDefaultModulesForAllClans(db.db);
+
+      const moduleRows = await db.db
+        .select()
+        .from(modules)
+        .where(eq(modules.clanId, result.clan.id))
+        .all();
+      expect(moduleRows.map((m) => m.name).sort()).toEqual([...DEFAULT_MODULE_NAMES].sort());
+      expect(moduleRows.find((m) => m.name === "calendar")?.enabled).toBe(false);
+      expect(
+        moduleRows.filter((m) => m.name !== "calendar").every((m) => m.enabled)
+      ).toBe(true);
     });
 
     it("keeps unverified clans read-only and starts the trial on verification", async () => {
@@ -145,26 +191,86 @@ for (const backend of backends) {
         signupClan(db.db, {
           ...valid,
           clan_name: "Second",
-          slug: "second",
           admin_name: "Grace",
         })
       ).rejects.toMatchObject({ status: 402, upgrade_path: "checkout" });
       expect(await counts()).toEqual(before);
     });
 
-    it("rejects taken slugs, duplicate emails, and invalid input without partial rows", async () => {
+    it("rejects duplicate owner emails and invalid input without partial rows", async () => {
       await signupClan(db.db, valid);
       const before = await counts();
 
-      await expect(signupClan(db.db, { ...valid, slug: "smiths", billing_email: "two@example.com" }))
-        .rejects.toMatchObject({ status: 409 });
-      await expect(signupClan(db.db, { ...valid, slug: "others", billing_email: "owner@example.com" }))
-        .rejects.toMatchObject({ status: 409 });
-      await expect(signupClan(db.db, { ...valid, slug: "bad_slug", billing_email: "three@example.com" }))
-        .rejects.toMatchObject({ status: 400 });
-      await expect(signupClan(db.db, { ...valid, slug: "valid-slug", password: "short" }))
-        .rejects.toMatchObject({ status: 400 });
+      await expect(
+        signupClan(db.db, {
+          ...valid,
+          clan_name: "Other",
+          billing_email: "OWNER@example.com",
+          admin_name: "Grace",
+        })
+      ).rejects.toMatchObject({ status: 409 });
+      await expect(signupClan(db.db, { ...valid, password: "short" })).rejects.toMatchObject({
+        status: 400,
+      });
+      await expect(signupClan(db.db, { ...valid, clan_name: "  " })).rejects.toMatchObject({
+        status: 400,
+      });
 
+      expect(await counts()).toEqual(before);
+    });
+
+    it("enforces globally unique normalized owner emails across clans", async () => {
+      const before = await counts();
+      await db.db
+        .insert(users)
+        .values({
+          clanId: 1,
+          name: "Existing",
+          email: "taken@example.com",
+          isAdmin: true,
+          loginEnabled: true,
+        })
+        .run();
+
+      await expect(
+        signupClan(db.db, {
+          ...valid,
+          clan_name: "Taken",
+          billing_email: " TAKEN@Example.COM ",
+          admin_name: "Grace",
+        })
+      ).rejects.toMatchObject({ status: 409 });
+      expect(await counts()).toEqual(before);
+    });
+
+    it("rolls back the clan, billing identity, and admin when insertion fails", async () => {
+      const before = await counts();
+      const rejectingDb = {
+        ...db,
+        db: new Proxy(db.db, {
+          get(target, prop) {
+            if (prop === "insert") {
+              return (table: unknown) =>
+                table === users
+                  ? (target as any).insert(users).values({
+                      clanId: 1,
+                      name: null as never,
+                      email: "rollback@example.com",
+                    })
+                  : (target as any).insert(table);
+            }
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }) as TestDatabase["db"],
+      };
+
+      await expect(
+        signupClan(rejectingDb as unknown as DbClient, {
+          ...valid,
+          billing_email: "rollback@example.com",
+        })
+      ).rejects.toThrow();
       expect(await counts()).toEqual(before);
     });
   });

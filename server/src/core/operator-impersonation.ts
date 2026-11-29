@@ -54,7 +54,16 @@ interface EndInput {
 }
 
 function eligible(row: typeof users.$inferSelect | undefined): row is typeof users.$inferSelect {
-  return !!row && !!row.isAdmin && !row.isKiosk && !row.systemAccount && !row.mustChangePassword;
+  return (
+    !!row &&
+    !!row.isAdmin &&
+    !row.isKiosk &&
+    !row.systemAccount &&
+    !row.mustChangePassword &&
+    !!row.loginEnabled &&
+    !!row.email &&
+    !!row.passwordHash
+  );
 }
 
 export async function startOperatorImpersonation(
@@ -65,7 +74,7 @@ export async function startOperatorImpersonation(
 ): Promise<{
   session: ImpersonationSessionData;
   impersonation: ImpersonationPayload;
-  clan: { id: number; name: string; slug: string };
+  clan: { id: number; name: string };
   user: { id: number; name: string };
 }> {
   await assertOperator(db, operatorId);
@@ -133,7 +142,7 @@ export async function startOperatorImpersonation(
   return {
     session,
     impersonation,
-    clan: { id: clan.id, name: clan.name, slug: clan.slug },
+    clan: { id: clan.id, name: clan.name },
     user: { id: target.id, name: target.name },
   };
 }

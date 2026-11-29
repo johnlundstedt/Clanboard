@@ -38,7 +38,6 @@ import FieldError from "./components/FieldError.jsx";
 import { isModerationError } from "./moderation.js";
 import { useModerationField } from "./useModeration.js";
 import { readClanRoute } from "./router.js";
-import { shouldRejectClanRoute } from "./session.js";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -64,7 +63,7 @@ export default function App() {
   const [verificationError, setVerificationError] = useState("");
   const [kioskUnpaired, setKioskUnpaired] = useState(false);
   const sessionKeyRef = useRef("");
-  const sessionKey = user ? `${user.clan_id ?? user.clan_slug}:${user.id}` : "";
+  const sessionKey = user ? `${user.clan_id}:${user.id}` : "";
 
   const resetSessionState = useCallback((nextKey) => {
     if (sessionKeyRef.current === nextKey) return;
@@ -168,8 +167,8 @@ export default function App() {
     try {
       const me = await getMe();
       setApiSession(me);
-      resetSessionState(`${me.clan_id ?? me.clan_slug}:${me.id}`);
-      resetRealtimeCursor(`${me.clan_slug}:${me.id}`);
+      resetSessionState(`${me.clan_id}:${me.id}`);
+      resetRealtimeCursor(`${me.clan_id}:${me.id}`);
       setUser(me);
       const resolved = new Set(me.enabled_modules || []);
       const defaultMod = modules.find((m) => m.default) || modules[0];
@@ -196,19 +195,10 @@ export default function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const landInClan = useCallback((slug) => {
-    if (!slug) return;
-    window.history.replaceState({}, "", `/c/${encodeURIComponent(slug)}`);
-    setRoute(readClanRoute());
-  }, []);
-
-  const handleAuthDone = useCallback(
-    async (slug) => {
-      await loadSession();
-      landInClan(slug);
-    },
-    [loadSession, landInClan]
-  );
+  const handleAuthDone = useCallback(async () => {
+    await loadSession();
+    navigate("/");
+  }, [loadSession, navigate]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -217,10 +207,10 @@ export default function App() {
     setVerifying(true);
     verifyEmail(token)
       .then(async () => {
+        await loadSession();
         setVerificationError("");
         setVerificationDone(true);
-        window.history.replaceState({}, "", window.location.pathname);
-        await loadSession();
+        window.history.replaceState({}, "", "/");
       })
       .catch((err) => {
         setVerificationError(err.message);
@@ -230,15 +220,11 @@ export default function App() {
   }, [loadSession]);
 
   useEffect(() => {
-    if (shouldRejectClanRoute(user, route)) landInClan(user.clan_slug);
-  }, [user, route.slug, landInClan]);
-
-  useEffect(() => {
     if (route.view === "admin" && user?.is_admin) setActive("admin");
   }, [route.view, user?.is_admin]);
 
   useEffect(() => {
-    if (user && route.view === "kiosk" && route.pair) navigate(`/c/${user.clan_slug}/kiosk`);
+    if (user && route.view === "kiosk" && route.pair) navigate("/kiosk");
   }, [user, route.view, route.pair, navigate]);
 
   // The member's theme follows their account, so it applies to every shell —
@@ -254,41 +240,38 @@ export default function App() {
     return <div className="login-wrap"><div className="card">{verifying ? "Verifying…" : "Loading…"}</div></div>;
   }
 
-  if (!user && verificationDone) {
+  if (verificationDone) {
     return (
       <VerificationDoneScreen
         error={verificationError}
         onContinue={() => {
           setVerificationDone(false);
           setVerificationError("");
-          setRoute(readClanRoute());
+          navigate(user ? "/" : "/login");
         }}
       />
     );
   }
 
+  if (route.view === "notfound") {
+    return <NotFoundScreen onHome={() => navigate("/")} />;
+  }
+
   if (!user && route.view === "signup") {
-    return (
-      <SignupScreen
-        slug={route.slug}
-        onDone={handleAuthDone}
-        onLogin={() => navigate(route.slug ? `/c/${route.slug}/login` : "/")}
-      />
-    );
+    return <SignupScreen onDone={handleAuthDone} onLogin={() => navigate("/login")} />;
   }
 
   if (!user && route.view === "invite") {
-    return <InviteScreen slug={route.slug} token={route.token} onDone={handleAuthDone} />;
+    return <InviteScreen token={route.token} onDone={handleAuthDone} />;
   }
 
   if (!user && route.view === "kiosk" && route.pair) {
     return (
       <KioskPairScreen
-        slug={route.slug}
         token={route.token}
         onPaired={async () => {
           await loadSession();
-          navigate(`/c/${route.slug}/kiosk`);
+          navigate("/kiosk");
         }}
       />
     );
@@ -297,9 +280,9 @@ export default function App() {
   if (!user && route.view === "operator") {
     return (
       <OperatorScreen
-        onImpersonated={async (result) => {
+        onImpersonated={async () => {
           await loadSession();
-          navigate(`/c/${result.clan.slug}/`);
+          navigate("/");
         }}
       />
     );
@@ -308,12 +291,11 @@ export default function App() {
   if (!user) {
     return (
       <LoginScreen
-        slug={route.slug}
         onLogin={async () => {
           await loadSession();
-          landInClan(route.slug);
+          navigate("/");
         }}
-        onSignup={() => navigate(route.slug ? `/c/${route.slug}/signup` : "/signup")}
+        onSignup={() => navigate("/signup")}
       />
     );
   }
@@ -328,12 +310,11 @@ export default function App() {
   if (kioskUnpaired && user.is_kiosk) {
     return (
       <KioskUnpairedScreen
-        slug={user.clan_slug}
         onPairAgain={() => {
           setApiSession(null);
           resetSessionState("");
           setUser(null);
-          navigate(`/c/${user.clan_slug}/kiosk/pair`);
+          navigate("/kiosk/pair");
         }}
       />
     );
@@ -359,7 +340,7 @@ export default function App() {
       <BillingScreen
         isAdmin={!!user.is_admin}
         success={!!route.success}
-        onBack={() => navigate(`/c/${user.clan_slug}/`)}
+        onBack={() => navigate("/")}
       />
     );
   }
@@ -395,7 +376,10 @@ export default function App() {
             <button
               key={m.name}
               className={`navlink ${active === m.name ? "active" : ""}`}
-              onClick={() => setActive(m.name)}
+              onClick={() => {
+                setActive(m.name);
+                navigate(m.name === "admin" ? "/admin" : "/");
+              }}
               title={m.navLabel}
             >
               {m.icon && <m.icon size={34} />}
@@ -406,12 +390,9 @@ export default function App() {
           ))}
         </div>
         <span className="nav-actions">
-          <span
-            className="nav-clan"
-            title={`Active clan: ${user.clan_name} (${user.clan_slug}). Log out and sign in to switch clans.`}
-          >
-            <strong>{user.clan_name}</strong>
-            <span className="small muted">/c/{user.clan_slug}</span>
+          <span className="nav-clan" title={`${user.name} — ${user.clan_name}`}>
+            <strong>{user.name}</strong>
+            <span className="small muted">{user.clan_name}</span>
           </span>
           <span className="nav-user">
             <button
@@ -432,7 +413,7 @@ export default function App() {
                 />
                   <div className="card list-menu profile-menu" role="menu">
                     <div className="small muted" style={{ padding: "0.4rem 0.6rem" }}>
-                      Active clan: {user.clan_name}. Log out and sign in to switch clans.
+                      Active clan: {user.clan_name}.
                     </div>
                     <div style={{ borderTop: "1px solid var(--border)", margin: "0.25rem 0" }} />
                     <button
@@ -480,7 +461,7 @@ export default function App() {
         <ClanStatusBanner
           status={user.clan_status}
           canManageBilling={!!user.is_admin}
-          onManageBilling={() => navigate(`/c/${user.clan_slug}/billing`)}
+          onManageBilling={() => navigate("/billing")}
         />
         {view === "profile" ? (
           <ProfilePage
@@ -629,9 +610,23 @@ function ScreenBrand() {
   );
 }
 
-function SignupScreen({ slug, onDone, onLogin }) {
+function NotFoundScreen({ onHome }) {
+  return (
+    <div className="login-wrap">
+      <ScreenBrand />
+      <div className="card login-card">
+        <h2 style={{ margin: "1.25rem 0 0.4rem" }}>Page not found</h2>
+        <p className="small" style={{ margin: "0 0 1.5rem", color: "var(--muted)" }}>
+          That page doesn't exist.
+        </p>
+        <button className="primary" type="button" onClick={onHome}>Go to Clan Board</button>
+      </div>
+    </div>
+  );
+}
+
+function SignupScreen({ onDone, onLogin }) {
   const [clanName, setClanName] = useState("");
-  const [clanSlug, setClanSlug] = useState(slug || "");
   const [billingEmail, setBillingEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [password, setPassword] = useState("");
@@ -647,14 +642,13 @@ function SignupScreen({ slug, onDone, onLogin }) {
     try {
       await clanNameModeration.check(clanName);
       await adminNameModeration.check(adminName);
-      const result = await signup({
+      await signup({
         clan_name: clanName.trim(),
-        slug: clanSlug.trim(),
         billing_email: billingEmail.trim(),
         admin_name: adminName.trim(),
         password,
       });
-      await onDone(result.clan.slug);
+      await onDone();
     } catch (err) {
       clanNameModeration.capture(err);
       adminNameModeration.capture(err);
@@ -683,7 +677,6 @@ function SignupScreen({ slug, onDone, onLogin }) {
             />
             <FieldError message={clanNameModeration.error} />
           </div>
-          <div className="field"><input value={clanSlug} onChange={(e) => setClanSlug(e.target.value)} placeholder="clan-url" autoComplete="off" /></div>
           <div className="field"><input type="email" value={billingEmail} onChange={(e) => setBillingEmail(e.target.value)} placeholder="Billing email" autoComplete="email" /></div>
           <div className="field">
             <input
@@ -707,7 +700,7 @@ function SignupScreen({ slug, onDone, onLogin }) {
   );
 }
 
-function InviteScreen({ slug, token, onDone }) {
+function InviteScreen({ token, onDone }) {
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -724,8 +717,8 @@ function InviteScreen({ slug, token, onDone }) {
     setError("");
     try {
       await nameModeration.check(name);
-      const result = await acceptInvite({ token, slug, name: name.trim(), password });
-      await onDone(result.clan.slug);
+      await acceptInvite({ token, name: name.trim(), password });
+      await onDone();
     } catch (err) {
       nameModeration.capture(err);
       if (!isModerationError(err)) setError(err.message);
@@ -738,7 +731,7 @@ function InviteScreen({ slug, token, onDone }) {
     <div className="login-wrap">
       <ScreenBrand />
       <form className="card login-card" onSubmit={submit}>
-        <h2 style={{ margin: "1.25rem 0 0.4rem" }}>Join {slug || "your clan"}</h2>
+        <h2 style={{ margin: "1.25rem 0 0.4rem" }}>Join your clan</h2>
         <p className="small" style={{ margin: "0 0 1.5rem", color: "var(--muted)" }}>
           Choose your name and password to accept the invitation.
         </p>
@@ -770,7 +763,7 @@ function VerificationDoneScreen({ error, onContinue }) {
       <div className="card login-card">
         <h2 style={{ margin: "1.25rem 0 0.4rem" }}>{error ? "Verification problem" : "Email verified"}</h2>
         <p className="small" style={{ margin: "0 0 1.5rem", color: error ? "var(--red)" : "var(--muted)" }}>
-          {error || "Your clan's trial is active. Sign in to continue."}
+          {error || "Your email has been verified and your clan's trial is active."}
         </p>
         <button className="primary" type="button" onClick={onContinue}>Continue</button>
       </div>
@@ -778,8 +771,8 @@ function VerificationDoneScreen({ error, onContinue }) {
   );
 }
 
-function LoginScreen({ onLogin, onSignup, slug }) {
-  const [name, setName] = useState("");
+function LoginScreen({ onLogin, onSignup }) {
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -791,10 +784,10 @@ function LoginScreen({ onLogin, onSignup, slug }) {
     setError("");
     try {
       if (mode === "forgot") {
-        await forgotPassword(name.trim(), password, slug);
+        await forgotPassword(email.trim());
         setMode("sent");
       } else {
-        await login(name.trim(), password, slug);
+        await login(email.trim(), password);
         await onLogin();
       }
     } catch (err) {
@@ -816,16 +809,12 @@ function LoginScreen({ onLogin, onSignup, slug }) {
           <>
             <h2 style={{ margin: "1.25rem 0 0.4rem" }}>Reset password</h2>
             <p className="small" style={{ margin: "0 0 1.5rem", color: "var(--muted)" }}>
-              Enter your name and the email on your account.
+              Enter the email on your account.
             </p>
             <div style={{ display: "grid", gap: "0.6rem" }}>
               <div className="field">
                 <User size={18} className="field-icon" />
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" autoFocus autoComplete="username" />
-              </div>
-              <div className="field">
-                <Lock size={18} className="field-icon" />
-                <input type="email" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Email" autoComplete="email" />
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoFocus autoComplete="email" />
               </div>
               {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
               <button className="primary" type="submit" disabled={busy}>{busy ? "Sending…" : "Email me a temporary password"}</button>
@@ -840,7 +829,7 @@ function LoginScreen({ onLogin, onSignup, slug }) {
             <p className="small" style={{ margin: "0 0 1.5rem", color: "var(--muted)" }}>
               If a matching account exists, a temporary password is on its way. Use it to sign in, then choose a new password.
             </p>
-            <button type="button" className="primary" onClick={() => { setMode("login"); setName(""); setPassword(""); setError(""); }}>
+            <button type="button" className="primary" onClick={() => { setMode("login"); setEmail(""); setPassword(""); setError(""); }}>
               Back to sign in
             </button>
           </>
@@ -851,7 +840,7 @@ function LoginScreen({ onLogin, onSignup, slug }) {
             <div style={{ display: "grid", gap: "0.6rem" }}>
               <div className="field">
                 <User size={18} className="field-icon" />
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" autoFocus autoComplete="username" />
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoFocus autoComplete="email" />
               </div>
               <PasswordInput leftIcon={<Lock size={18} />} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="current-password" />
               {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
@@ -860,7 +849,7 @@ function LoginScreen({ onLogin, onSignup, slug }) {
                 Forgot password?
               </button>
               <button type="button" className="small" style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer" }} onClick={onSignup}>
-                {slug ? `Create ${slug} clan` : "Create a clan"}
+                Create a clan
               </button>
             </div>
           </>

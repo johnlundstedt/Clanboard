@@ -6,10 +6,10 @@ import {
   type AuthUserRow,
   type PublicUser,
 } from "./auth.js";
-import { resolveClanBySlug } from "./clans.js";
+import { normalizeEmail } from "./email-address.js";
 import { getConfig } from "./config.js";
 import type { DbClient } from "./db.js";
-import { badRequest, forbidden, HttpError, notFound } from "./errors.js";
+import { badRequest, forbidden, HttpError } from "./errors.js";
 import { hashToken, isExpired, randomToken } from "./tokens.js";
 import { clans, invitations, users } from "../schema.js";
 import { assertContentAllowed } from "./moderation.js";
@@ -23,11 +23,8 @@ function hasBatch(db: DbClient): db is BatchClient {
 }
 
 function normalizeInviteEmail(value: unknown): string {
-  if (typeof value !== "string") throw badRequest("Invite email is required");
-  const email = value.trim().toLowerCase();
-  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw badRequest("Enter a valid invite email");
-  }
+  const email = normalizeEmail(value);
+  if (!email) throw badRequest("Enter a valid invite email");
   return email;
 }
 
@@ -130,14 +127,13 @@ export async function createInvite(
 
 export interface AcceptInviteInput {
   token?: unknown;
-  slug?: unknown;
   name?: unknown;
   password?: unknown;
 }
 
 export interface AcceptInviteResult {
   user: PublicUser;
-  clan: { id: number; slug: string; name: string };
+  clan: { id: number; name: string };
   email: string;
   acceptedAt: string;
 }
@@ -169,7 +165,7 @@ function buildAcceptance(
   }
   return {
     user: toPublicUser(userRow as unknown as Record<string, unknown>),
-    clan: { id: clan.id, slug: clan.slug, name: clan.name },
+    clan: { id: clan.id, name: clan.name },
     email,
     acceptedAt: invite.acceptedAt,
   };
@@ -180,9 +176,6 @@ export async function acceptInvite(
   input: AcceptInviteInput
 ): Promise<AcceptInviteResult> {
   const token = normalizeToken(input.token);
-  const clan = await resolveClanBySlug(db, input.slug);
-  if (!clan) throw notFound("Clan not found");
-
   const tokenHash = await hashToken(token);
   const invite = await db
     .select()
@@ -192,7 +185,8 @@ export async function acceptInvite(
   if (!invite || invite.acceptedAt || isExpired(invite.expiresAt)) {
     throw badRequest("Invitation is invalid or expired");
   }
-  if (invite.clanId !== clan.id) throw forbidden("Invitation is not valid for this clan");
+  const clan = await db.select().from(clans).where(eq(clans.id, invite.clanId)).get();
+  if (!clan) throw badRequest("Invitation is invalid or expired");
 
   const name = normalizeName(input.name);
   await assertContentAllowed(db, invite.clanId, name, "name");

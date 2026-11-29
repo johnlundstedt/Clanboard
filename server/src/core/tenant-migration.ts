@@ -9,7 +9,6 @@ import {
 const TENANT_TABLE_SQL = `
 CREATE TABLE \`clans\` (
   \`id\` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
-  \`slug\` text NOT NULL,
   \`name\` text NOT NULL,
   \`operational_status\` text DEFAULT 'active' NOT NULL,
   \`billing_status\` text DEFAULT 'trialing' NOT NULL,
@@ -19,13 +18,12 @@ CREATE TABLE \`clans\` (
   \`created_at\` text DEFAULT (datetime('now')) NOT NULL,
   \`updated_at\` text DEFAULT (datetime('now')) NOT NULL
 );
-CREATE UNIQUE INDEX \`clans_slug_unique\` ON \`clans\` (\`slug\`);
 ALTER TABLE \`clans\` ADD \`operational_status\` text DEFAULT 'active' NOT NULL;
 ALTER TABLE \`clans\` ADD \`billing_status\` text DEFAULT 'trialing' NOT NULL;
 ALTER TABLE \`clans\` ADD \`status_reason\` text;
 ALTER TABLE \`clans\` ADD \`currency\` text DEFAULT 'usd' NOT NULL;
-ALTER TABLE \`clans\` ADD \`price_monthly\` integer DEFAULT 1200 NOT NULL;
-ALTER TABLE \`clans\` ADD \`price_yearly\` integer DEFAULT 12000 NOT NULL;
+ALTER TABLE \`clans\` ADD \`price_monthly\` integer DEFAULT 500 NOT NULL;
+ALTER TABLE \`clans\` ADD \`price_yearly\` integer DEFAULT 5000 NOT NULL;
 ALTER TABLE \`clans\` ADD \`price_overridden\` integer DEFAULT false NOT NULL;
 ALTER TABLE \`clans\` ADD \`member_quota\` integer;
 ALTER TABLE \`clans\` ADD \`calendar_quota\` integer;
@@ -43,8 +41,8 @@ CREATE TRIGGER IF NOT EXISTS \`clans_status_timestamps_insert\` AFTER INSERT ON 
 CREATE TABLE \`pricing_config\` (
   \`id\` integer PRIMARY KEY NOT NULL,
   \`currency\` text DEFAULT 'usd' NOT NULL,
-  \`monthly_price\` integer DEFAULT 1200 NOT NULL,
-  \`yearly_price\` integer DEFAULT 12000 NOT NULL,
+  \`monthly_price\` integer DEFAULT 500 NOT NULL,
+  \`yearly_price\` integer DEFAULT 5000 NOT NULL,
   \`trial_days\` integer DEFAULT 30 NOT NULL,
   \`member_quota\` integer DEFAULT 10 NOT NULL,
   \`calendar_quota\` integer DEFAULT 5 NOT NULL,
@@ -277,14 +275,101 @@ async function tableInfo(db: MigratableDatabase, table: string): Promise<Array<{
   return rows as Array<{ name: string; pk: number }>;
 }
 
-async function allRows(db: MigratableDatabase, sql: string): Promise<Array<Record<string, unknown>>> {
-  const statement = db.prepare(sql) as { all(): unknown | Promise<unknown> };
-  const result = await statement.all();
+async function allRows(
+  db: MigratableDatabase,
+  sql: string,
+  ...args: unknown[]
+): Promise<Array<Record<string, unknown>>> {
+  const statement = db.prepare(sql) as { all(...params: unknown[]): unknown | Promise<unknown> };
+  const result = await statement.all(...args);
   return (Array.isArray(result)
     ? result
     : (result as { results?: Array<Record<string, unknown>> }).results ?? []) as Array<
     Record<string, unknown>
   >;
+}
+
+async function tableExists(db: MigratableDatabase, table: string): Promise<boolean> {
+  const rows = await allRows(
+    db,
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    table
+  );
+  return rows.length > 0;
+}
+
+async function columnExists(db: MigratableDatabase, table: string, column: string): Promise<boolean> {
+  const rows = await allRows(db, `PRAGMA table_info(\`${table}\`)`);
+  return rows.some((row) => String(row.name) === column);
+}
+
+export async function preflightEmailIdentity(db: MigratableDatabase): Promise<void> {
+  if (!(await tableExists(db, "users"))) return;
+  if (!(await columnExists(db, "users", "email"))) return;
+  const duplicates = await allRows(
+    db,
+    `SELECT lower(trim(email)) AS email, COUNT(*) AS count
+       FROM users
+      WHERE email IS NOT NULL AND trim(email) <> ''
+      GROUP BY lower(trim(email))
+      HAVING COUNT(*) > 1`
+  );
+  if (duplicates.length) {
+    const emails = duplicates.map((row) => String(row.email)).join(", ");
+    throw new Error(`Migration failed: duplicate login emails must be resolved: ${emails}`);
+  }
+  await run(db, `UPDATE \`users\` SET \`email\` = lower(trim(\`email\`)) WHERE \`email\` IS NOT NULL`);
+}
+
+async function migrateEmailIdentity(db: MigratableDatabase): Promise<void> {
+  if (!(await tableExists(db, "users"))) return;
+  if (!(await columnExists(db, "users", "email"))) return;
+
+  const ownerRows = await allRows(
+    db,
+    `SELECT \`id\`, \`email\` FROM \`users\`
+      WHERE \`clan_id\` = 1
+      ORDER BY \`is_admin\` DESC, \`id\`
+      LIMIT 1`
+  );
+  const owner = ownerRows[0];
+  if (owner && !owner.email) {
+    const configEmail = getConfig().defaultClan.adminEmail;
+    const billingRows = await allRows(
+      db,
+      "SELECT `email` FROM `billing_identities` WHERE `clan_id` = 1"
+    );
+    const billingEmail =
+      billingRows.length === 1 && typeof billingRows[0].email === "string"
+        ? billingRows[0].email.trim().toLowerCase()
+        : null;
+    const candidate = configEmail || billingEmail;
+    if (candidate) {
+      const conflicts = await allRows(
+        db,
+        "SELECT `id` FROM `users` WHERE `email` = ? AND `id` <> ?",
+        candidate,
+        owner.id
+      );
+      if (!conflicts.length) {
+        await run(
+          db,
+          `UPDATE \`users\`
+              SET \`email\` = ?,
+                  \`login_enabled\` = CASE WHEN \`password_hash\` IS NOT NULL THEN 1 ELSE 0 END
+            WHERE \`id\` = ?`,
+          candidate,
+          owner.id
+        );
+      }
+    }
+  }
+
+  await run(
+    db,
+    `UPDATE \`users\` SET \`login_enabled\` = 0
+      WHERE \`email\` IS NULL OR trim(\`email\`) = ''`
+  );
 }
 
 async function hasSingleColumnUniqueIndex(
@@ -336,22 +421,22 @@ export async function ensureTenantSchema(db: MigratableDatabase): Promise<void> 
   await applyMigrationStatements(db, migrationStatementsFromText(TENANT_TABLE_SQL), {
     idempotent: true,
   });
+  await preflightEmailIdentity(db);
+  await migrateEmailIdentity(db);
 
   const config = getConfig();
   await run(
     db,
     `INSERT OR IGNORE INTO \`clans\` (
-       \`id\`, \`slug\`, \`name\`, \`operational_status\`, \`billing_status\`,
+       \`id\`, \`name\`, \`operational_status\`, \`billing_status\`,
        \`operational_status_changed_at\`, \`billing_status_changed_at\`, \`created_at\`, \`updated_at\`
      )
-     VALUES (1, ?, ?, 'active', 'active', datetime('now'), datetime('now'), datetime('now'), datetime('now'))`,
-    config.defaultClan.slug,
+     VALUES (1, ?, 'active', 'active', datetime('now'), datetime('now'), datetime('now'), datetime('now'))`,
     config.defaultClan.name
   );
   await run(
     db,
-    `UPDATE \`clans\` SET \`slug\` = ?, \`name\` = ?, \`updated_at\` = datetime('now') WHERE \`id\` = 1`,
-    config.defaultClan.slug,
+    `UPDATE \`clans\` SET \`name\` = ?, \`updated_at\` = datetime('now') WHERE \`id\` = 1`,
     config.defaultClan.name
   );
   await run(

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { listWritableClanIds } from "../core/clan-status.js";
-import { ensureModuleRow, isModuleEnabled } from "../core/db.js";
+import { ensureDefaultModulesForAllClans, ensureModuleRow, isModuleEnabled } from "../core/db.js";
 import { getDb, getScope, requireWritableClan } from "../web/helpers.js";
 
 // Each module file exports: { name, migrate(db), app, navLabel, jobs? }
@@ -23,6 +23,7 @@ export function registerModule(mod) {
 // awaited calls resolve synchronously, so one contract serves both backends.
 export async function initModules(db, raw = db) {
   activeDb = db;
+  await ensureDefaultModulesForAllClans(activeDb);
   for (const mod of modules) {
     if (!mod.system) await ensureModuleRow(activeDb, mod.name);
     if (mod.migrate) await mod.migrate(raw);

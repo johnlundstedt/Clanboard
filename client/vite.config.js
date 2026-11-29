@@ -1,9 +1,33 @@
+import { readFile } from "node:fs/promises";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
+function devHomepage() {
+  let html = "";
+  return {
+    name: "dev-homepage",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (req.method !== "GET" && req.method !== "HEAD") return next();
+        const url = new URL(req.url || "/", "http://localhost");
+        if (url.pathname !== "/") return next();
+        try {
+          if (!html) html = await readFile(new URL("./public/home.html", import.meta.url), "utf8");
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.end(req.method === "HEAD" ? undefined : html);
+        } catch (error) {
+          next(error);
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
+    devHomepage(),
     react(),
     VitePWA({
       registerType: "autoUpdate",

@@ -61,7 +61,6 @@ for (const backend of backends) {
 
     const details = {
       clan_name: "Smiths",
-      slug: "smiths",
       billing_email: "owner@example.com",
       admin_name: "Ada",
       password: "Strong!Pass1",
@@ -77,8 +76,8 @@ for (const backend of backends) {
 
       const session = await createCheckoutSession(db.db, signup.clan.id, {
         plan: "monthly",
-        successUrl: "https://clanboard.app/c/smiths/billing/success",
-        cancelUrl: "https://clanboard.app/c/smiths/billing",
+        successUrl: "https://clanboard.app/billing/success",
+        cancelUrl: "https://clanboard.app/billing",
         fetchImpl,
       });
 
@@ -95,6 +94,9 @@ for (const backend of backends) {
       const body = calls[0].init.body as URLSearchParams;
       expect(body.get("line_items[0][price]")).toBe("price_monthly");
       expect(body.get("client_reference_id")).toBe(`clan:${signup.clan.id}`);
+      expect(body.get("success_url")).toBe("https://clanboard.app/billing/success");
+      expect(body.get("cancel_url")).toBe("https://clanboard.app/billing");
+      expect(body.toString()).not.toContain("/c/");
       expect(JSON.stringify(session)).not.toContain("sk_test_secret");
       expect(await resolveClanPrice(db.db, signup.clan.id, "monthly")).toMatchObject({
         amount: 1500,
@@ -114,7 +116,7 @@ for (const backend of backends) {
       });
 
       const session = await createBillingPortalSession(db.db, signup.clan.id, {
-        returnUrl: "https://clanboard.app/c/smiths/billing",
+        returnUrl: "https://clanboard.app/billing",
         fetchImpl,
       });
       expect(session).toEqual({
@@ -123,6 +125,8 @@ for (const backend of backends) {
       });
       const body = calls[0].init.body as URLSearchParams;
       expect(body.get("customer")).toBe("cus_test_1");
+      expect(body.get("return_url")).toBe("https://clanboard.app/billing");
+      expect(body.toString()).not.toContain("/c/");
     });
 
     it("rejects non-admins, missing configuration, and missing customers", async () => {
