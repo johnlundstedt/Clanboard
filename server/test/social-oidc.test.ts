@@ -9,6 +9,20 @@ function encodeBase64Url(input: string | Uint8Array): string {
   return btoa(binary).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+function decodeBase64Url(input: string): Uint8Array {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function tamperSignature(token: string): string {
+  const parts = token.split(".");
+  const signature = decodeBase64Url(parts[2]);
+  signature[0] = signature[0] === 0 ? 1 : signature[0] ^ 1;
+  parts[2] = encodeBase64Url(signature);
+  return parts.join(".");
+}
+
 let privateKey: any;
 let publicJwk: Record<string, unknown>;
 let jwksIndex = 0;
@@ -108,7 +122,7 @@ describe("social OIDC token verification", () => {
 
   it("rejects an invalid signature", async () => {
     const token = await signToken(claims());
-    const tampered = `${token.slice(0, -1)}${token.endsWith("a") ? "b" : "a"}`;
+    const tampered = tamperSignature(token);
     await expect(
       verifyIdToken({
         provider: provider(),

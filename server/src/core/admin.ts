@@ -5,7 +5,14 @@ import { auditEntries, clans, membersRoles, modules, roleModules, taskAssignees,
 import { badRequest, HttpError, notFound } from "./errors.js";
 import { normalizeEmail } from "./email-address.js";
 import { publicUser, hashPassword, validateNewPassword, generateTemporaryPassword, normalizeTheme, resetPassword, type AuthUserRow } from "./auth.js";
-import { emailConfigured, sendTemporaryPasswordEmail, sendWelcomeEmail } from "./email.js";
+import {
+  emailConfigured,
+  sendTemporaryPasswordEmail,
+  sendWelcomeEmail,
+  siteUrlInfo,
+  type SiteUrlSource,
+} from "./email.js";
+import { getConfig } from "./config.js";
 import { ROLE_CAPABILITIES } from "./role-caps.js";
 import {
   getRole,
@@ -221,12 +228,14 @@ export interface AdminSettings {
   lists_autodelete_enabled: boolean;
   lists_autodelete_minutes: number;
   email_configured: boolean;
-  site_url: string | null;
+  site_url: string;
+  site_url_source: SiteUrlSource;
   holiday_lookahead_days: number;
   speech_rate: number;
 }
 
 export async function getAdminSettings(db: DbClient, clanId = 1): Promise<AdminSettings> {
+  const site = await siteUrlInfo(db, clanId);
   return {
     family_name: await getSetting(db, "family_name", clanId),
     latitude: await getSetting(db, "latitude", clanId),
@@ -237,7 +246,8 @@ export async function getAdminSettings(db: DbClient, clanId = 1): Promise<AdminS
     lists_autodelete_enabled: (await getSetting(db, "lists_autodelete_enabled", clanId)) === "1",
     lists_autodelete_minutes: Number(await getSetting(db, "lists_autodelete_minutes", clanId)) || 60,
     email_configured: await emailConfigured(db),
-    site_url: await getSetting(db, "site_url", clanId),
+    site_url: site.url,
+    site_url_source: site.source,
     holiday_lookahead_days:
       Number(await getSetting(db, "holiday_lookahead_days", clanId)) ||
       DEFAULT_HOLIDAY_LOOKAHEAD_DAYS,
@@ -279,7 +289,7 @@ export async function updateAdminSettings(
     const minutes = Math.max(1, Math.floor(Number(lists_autodelete_minutes)));
     await setSetting(db, "lists_autodelete_minutes", Number.isFinite(minutes) ? String(minutes) : "60", clanId);
   }
-  if (site_url !== undefined) {
+  if (site_url !== undefined && !getConfig().siteUrl) {
     await setSetting(db, "site_url", site_url === "" || site_url == null ? null : String(site_url).trim(), clanId);
   }
   if (holiday_lookahead_days !== undefined) {

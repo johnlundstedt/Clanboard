@@ -13,6 +13,26 @@ describe("config", () => {
     ).toBe("owner@example.com");
   });
 
+  it("normalizes SITE_URL and rejects non-HTTP origins", () => {
+    expect(loadConfig({ SITE_URL: " https://test.clanboard.app/ " }).siteUrl).toBe(
+      "https://test.clanboard.app"
+    );
+    expect(() => loadConfig({ SITE_URL: "ftp://test.clanboard.app" })).toThrowError(
+      /SITE_URL must be an absolute HTTP URL/
+    );
+  });
+
+  it("rejects social callbacks outside SITE_URL", () => {
+    expect(() =>
+      loadConfig({
+        SITE_URL: "https://test.clanboard.app",
+        SOCIAL_GOOGLE_CLIENT_ID: "client",
+        SOCIAL_GOOGLE_CLIENT_SECRET: "secret",
+        SOCIAL_GOOGLE_CALLBACK_URL: "https://clanboard.app/api/auth/social/google/callback",
+      })
+    ).toThrowError(/same origin as SITE_URL/);
+  });
+
   it("leaves social providers disabled without complete configuration", () => {
     expect(loadConfig({}).social).toEqual({ google: undefined, microsoft: undefined });
     expect(() =>

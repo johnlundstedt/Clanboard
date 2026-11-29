@@ -25,8 +25,9 @@ temporary password; invitations use `/invite?token=…`. Clans have their own
 members, settings, quotas, billing identity, modules, and wall displays, but no
 public clan URL.
 
-Set the clan's Site URL in Admin so invite, temporary-password, and Stripe return
-links use the correct public host.
+Set `SITE_URL` in the deployment config so invite, temporary-password, welcome,
+and Stripe return links use the correct public host. The legacy per-clan
+`site_url` setting is only used when `SITE_URL` is unset.
 
 ### Configuration
 
@@ -37,6 +38,7 @@ image; keep secrets out of the image and out of version control.
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_SECRET` | development-only fallback | Signs session cookies; set this in production |
+| `SITE_URL` | `https://clanboard.app` | Canonical public origin for email links and Stripe return URLs |
 | `PORT` | `3001` | HTTP port |
 | `DATA_DIR` | `./data` | SQLite database and uploads directory |
 | `ADMIN_EMAIL` | `admin@clanboard.local` | Globally unique login email for the bootstrap admin |
@@ -90,9 +92,11 @@ Set the required variables for a provider to enable its sign-in button:
 | `SOCIAL_GOOGLE_CLIENT_SECRET` | `SOCIAL_MICROSOFT_CLIENT_SECRET` | Server-only client secret |
 | `SOCIAL_GOOGLE_CALLBACK_URL` | `SOCIAL_MICROSOFT_CALLBACK_URL` | Absolute HTTP(S) callback URL registered with the provider |
 
-Use a Microsoft Entra application configured for personal Microsoft accounts
-(consumers), not a work/school tenant. `SOCIAL_MICROSOFT_AUTHORITY` may be set
-to `consumers`; any other authority is rejected.
+When `SITE_URL` is set, every social callback URL must use the same origin;
+a mismatch is rejected at boot. Use a Microsoft Entra application configured
+for personal Microsoft accounts (consumers), not a work/school tenant.
+`SOCIAL_MICROSOFT_AUTHORITY` may be set to `consumers`; any other authority is
+rejected.
 
 Endpoint overrides are optional and must be absolute HTTP(S) URLs:
 `SOCIAL_GOOGLE_ISSUER`, `SOCIAL_GOOGLE_AUTHORIZATION_URL`,
@@ -232,6 +236,11 @@ npx wrangler secret put STRIPE_PRICE_MONTHLY
 npx wrangler secret put STRIPE_PRICE_YEARLY
 npx wrangler deploy                  # worker + assets + clanboard.app/www custom domains + cron
 ```
+
+`SITE_URL` is public config, not a secret: set it in `[vars]` in
+`server/wrangler.toml`, and define it again in each Wrangler environment because
+`vars` are not inherited. A staging environment should use its own public origin,
+for example `https://test.clanboard.app`.
 
 On first boot against an empty D1, the worker creates the initial admin with the
 `ADMIN_EMAIL` login username and the `ADMIN_PASSWORD` secret.

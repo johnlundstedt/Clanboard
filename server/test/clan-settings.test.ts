@@ -1,5 +1,6 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getAdminSettings, setModuleEnabled, updateAdminSettings } from "../src/core/admin.js";
+import { initConfig } from "../src/core/config.js";
 import { memberEnabledModules } from "../src/core/auth.js";
 import { ensureModuleRow, isModuleEnabled } from "../src/core/db.js";
 import {
@@ -23,6 +24,10 @@ describe.each([
     await db.db.insert(clans).values({ id: 2, name: "Smiths" }).run();
     await ensureModuleRow(db.db, "lists", 1);
     await ensureModuleRow(db.db, "lists", 2);
+  });
+
+  afterEach(() => {
+    initConfig({});
   });
 
   afterAll(async () => {
@@ -93,5 +98,15 @@ describe.each([
 
     expect((await getAdminSettings(db.db, 1)).speech_rate).toBe(0.75);
     expect((await getAdminSettings(db.db, 2)).speech_rate).toBe(1.25);
+  });
+
+  it("reports the deployment site URL and ignores legacy writes", async () => {
+    initConfig({ SITE_URL: "https://env.test/" });
+    await updateAdminSettings(db.db, { site_url: "https://legacy.test" }, 2);
+
+    expect(await getAdminSettings(db.db, 2)).toMatchObject({
+      site_url: "https://env.test",
+      site_url_source: "environment",
+    });
   });
 });

@@ -141,7 +141,7 @@ This is a first-class architectural constraint, not just a feature:
 - Keep the contract minimal for v1 — over-engineering a plugin system before you have 2-3 real modules built against it tends to guess wrong; let the real modules inform the interface
 
 ### Data model (rough sketch)
-- `clans`: id, name, operational_status, trial/grace fields, site_url, settings, module flags
+- `clans`: id, name, operational_status, trial/grace fields, site_url (legacy fallback; `SITE_URL` env preferred), settings, module flags
 - `instance_operators`: id, username, secret hash, active flag
 - `billing_identities`: id, billing email, provider customer/subscription ids, plan, quotas, payment-failure state
 - `users`: id, clan_id, name, photo_url, birthday, role (adult/older-kid/younger-kid), admin flag, password_hash, login_enabled, system_account, is_kiosk

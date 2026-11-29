@@ -19,6 +19,10 @@ const delta = readFileSync(
   ),
   "utf8"
 );
+const settingsPanel = readFileSync(
+  join(root, "client", "src", "modules", "admin", "BasicSettingsPanel.jsx"),
+  "utf8"
+);
 
 const names = [
   "SOCIAL_GOOGLE_CLIENT_ID",
@@ -55,6 +59,10 @@ assert(
   "README documents the Microsoft callback URL"
 );
 assert(readme.includes("GOOGLE_API_KEY"), "README distinguishes the calendar API key");
+assert(readme.includes("SITE_URL"), "README documents SITE_URL");
+assert(config.includes('"SITE_URL"'), "config loader reads SITE_URL");
+assert(settingsPanel.includes("site_url_source"), "admin UI reads the effective site URL source");
+assert(settingsPanel.includes("SITE_URL"), "admin UI explains deployment-configured site URL");
 
 const specText = spec.toLocaleLowerCase();
 const deltaText = delta.toLocaleLowerCase();

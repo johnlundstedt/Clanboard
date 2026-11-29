@@ -72,6 +72,7 @@ export interface Env {
   // Static assets (client/dist); wrangler.toml [assets] binding.
   ASSETS: Fetcher;
   SESSION_SECRET: string;
+  SITE_URL?: string;
   ADMIN_NAME?: string;
   ADMIN_PASSWORD?: string;
   ADMIN_EMAIL?: string;

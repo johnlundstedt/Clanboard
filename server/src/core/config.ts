@@ -31,6 +31,7 @@ export interface AppConfig {
   session: {
     secret: string;
   };
+  siteUrl?: string;
   trialDays: number;
   inviteTtlHours: number;
   deletionGraceDays: number;
@@ -136,7 +137,7 @@ function nonNegativeInt(source: ConfigSource, name: string, fallback: number): n
 }
 
 export function loadConfig(source: ConfigSource): AppConfig {
-  return {
+  const config: AppConfig = {
     defaultClan: {
       adminEmail: text(source, "ADMIN_EMAIL", DEFAULTS.adminEmail).toLowerCase(),
       name: text(source, "CLAN_NAME", DEFAULTS.clanName),
@@ -157,6 +158,7 @@ export function loadConfig(source: ConfigSource): AppConfig {
     session: {
       secret: text(source, "SESSION_SECRET", "clanboard-dev-secret-change-me"),
     },
+    siteUrl: optionalHttpUrl(source, "SITE_URL"),
     trialDays: positiveInt(source, "TRIAL_DAYS", DEFAULTS.trialDays),
     inviteTtlHours: positiveInt(source, "INVITE_TTL_HOURS", DEFAULTS.inviteTtlHours),
     deletionGraceDays: nonNegativeInt(source, "DELETION_GRACE_DAYS", DEFAULTS.deletionGraceDays),
@@ -181,6 +183,8 @@ export function loadConfig(source: ConfigSource): AppConfig {
     },
     social: buildSocialConfig(source),
   };
+  assertSocialCallbackOrigins(config);
+  return config;
 }
 
 function buildCaptchaConfig(source: ConfigSource): AppConfig["abuse"]["captcha"] {
@@ -206,6 +210,11 @@ function requireAbsoluteUrl(value: string, name: string): string {
   } catch {
     throw new Error(`${name} must be an absolute HTTP URL`);
   }
+}
+
+function optionalHttpUrl(source: ConfigSource, name: string): string | undefined {
+  const value = optionalText(source, name);
+  return value ? requireAbsoluteUrl(value, name).replace(/\/+$/, "") : undefined;
 }
 
 function buildSocialProvider(
@@ -277,6 +286,19 @@ function buildSocialConfig(source: ConfigSource): AppConfig["social"] {
       SOCIAL_ENDPOINTS.microsoft
     ),
   };
+}
+
+function assertSocialCallbackOrigins(config: AppConfig): void {
+  if (!config.siteUrl) return;
+  const expected = new URL(config.siteUrl).origin;
+  for (const provider of [config.social.google, config.social.microsoft]) {
+    if (!provider) continue;
+    if (new URL(provider.callbackUrl).origin !== expected) {
+      throw new Error(
+        `SOCIAL_${provider.id.toUpperCase()}_CALLBACK_URL must use the same origin as SITE_URL`
+      );
+    }
+  }
 }
 
 let current: AppConfig | null = null;

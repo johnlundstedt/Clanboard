@@ -1,9 +1,9 @@
-// Outgoing email via the Resend HTTP API. The API key lives in the deployment
-// config (RESEND_API_KEY env/binding), set once at boot via initEmailConfig;
-// the site URL used in message bodies stays an editable household setting.
+// Outgoing email via the Resend HTTP API. The API key and canonical site URL
+// live in deployment config; the legacy site_url setting is only a fallback.
 
 import type { DbClient } from "./db.js";
 import { getSetting } from "./db.js";
+import { getConfig } from "./config.js";
 
 const FROM = "Clanboard <no-reply@clanboard.app>";
 
@@ -61,8 +61,23 @@ export async function sendEmail(db: DbClient, opts: EmailOptions): Promise<void>
   }
 }
 
-export async function siteUrl(db: DbClient): Promise<string> {
-  return (await getSetting(db, "site_url")) || "https://clanboard.app";
+export type SiteUrlSource = "environment" | "settings" | "default";
+
+export interface SiteUrlInfo {
+  url: string;
+  source: SiteUrlSource;
+}
+
+export async function siteUrlInfo(db: DbClient, clanId = 1): Promise<SiteUrlInfo> {
+  const configured = getConfig().siteUrl;
+  if (configured) return { url: configured, source: "environment" };
+  const setting = await getSetting(db, "site_url", clanId);
+  if (setting) return { url: setting.replace(/\/+$/, ""), source: "settings" };
+  return { url: "https://clanboard.app", source: "default" };
+}
+
+export async function siteUrl(db: DbClient, clanId = 1): Promise<string> {
+  return (await siteUrlInfo(db, clanId)).url;
 }
 
 export async function sendWelcomeEmail(db: DbClient, to: string): Promise<void> {

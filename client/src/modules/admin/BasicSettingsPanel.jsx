@@ -27,6 +27,7 @@ export default function BasicSettingsPanel({ onSaved }) {
   const [saved, setSaved] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [siteUrl, setSiteUrl] = useState("");
+  const [siteUrlSource, setSiteUrlSource] = useState("default");
   const [exporting, setExporting] = useState(false);
   const familyNameModeration = useModerationField("family_name");
 
@@ -38,6 +39,7 @@ export default function BasicSettingsPanel({ onSaved }) {
     setModuleStatuses(mods);
     setEmailConfigured(!!s.email_configured);
     setSiteUrl(s.site_url || "");
+    setSiteUrlSource(s.site_url_source || "default");
   }, []);
 
   usePolling("modules", refresh);
@@ -63,6 +65,7 @@ export default function BasicSettingsPanel({ onSaved }) {
   }
 
   async function saveEmailSettings() {
+    if (siteUrlSource === "environment") return;
     setSaving(true);
     try {
       await setAdminSettings({ site_url: siteUrl });
@@ -232,21 +235,33 @@ export default function BasicSettingsPanel({ onSaved }) {
             <span className="badge amber">Not configured — set the RESEND_API_KEY secret</span>
           )}
         </div>
-        <label style={{ display: "block", marginBottom: "0.75rem" }}>
-          <span className="small muted" style={{ display: "block", marginBottom: "0.25rem" }}>Site URL (for email links)</span>
-          <input
-            style={{ width: "26rem", maxWidth: "100%" }}
-            type="url"
-            value={siteUrl}
-            onChange={(e) => setSiteUrl(e.target.value)}
-            placeholder="https://clanboard.app"
-          />
-        </label>
-        <div className="row">
-          <button className="primary" onClick={saveEmailSettings} disabled={saving}>
-            {saving ? "Saving…" : saved ? "Saved ✓" : "Save email settings"}
-          </button>
-        </div>
+        {siteUrlSource === "environment" ? (
+          <div style={{ marginBottom: "0.75rem" }}>
+            <span className="small muted" style={{ display: "block", marginBottom: "0.25rem" }}>Site URL (for email links)</span>
+            <code>{siteUrl}</code>
+            <div className="small muted" style={{ marginTop: "0.25rem" }}>
+              Set by deployment config (<code>SITE_URL</code>); edit it there, not here.
+            </div>
+          </div>
+        ) : (
+          <>
+            <label style={{ display: "block", marginBottom: "0.75rem" }}>
+              <span className="small muted" style={{ display: "block", marginBottom: "0.25rem" }}>Site URL (for email links)</span>
+              <input
+                style={{ width: "26rem", maxWidth: "100%" }}
+                type="url"
+                value={siteUrl}
+                onChange={(e) => setSiteUrl(e.target.value)}
+                placeholder="https://clanboard.app"
+              />
+            </label>
+            <div className="row">
+              <button className="primary" onClick={saveEmailSettings} disabled={saving}>
+                {saving ? "Saving…" : saved ? "Saved ✓" : "Save email settings"}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
