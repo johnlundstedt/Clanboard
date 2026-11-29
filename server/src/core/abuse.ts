@@ -19,7 +19,16 @@ export class RateLimitError extends HttpError {
 }
 
 export interface RateLimitContext {
-  action: "signup" | "verification" | "kiosk-pair" | "moderation-check";
+  action:
+    | "signup"
+    | "verification"
+    | "kiosk-pair"
+    | "moderation-check"
+    | "social-start"
+    | "social-callback"
+    | "social-signup"
+    | "social-link"
+    | "social-unlink";
   key: string;
   now?: () => number;
   limit?: number;

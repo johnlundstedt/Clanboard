@@ -496,6 +496,26 @@ input:focus, select:focus, textarea:focus {
 .board { color: var(--accent); }
 .login-brand .login-tagline { margin: 0.25rem 0 0; color: var(--muted); font-size: 1.35rem; }
 .login-card { width: 100%; max-width: 360px; }
+.social-buttons { display: grid; gap: 0.6rem; }
+.social-button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.social-error { margin: 0; color: var(--red); }
+.security-provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+}
 
 /* Phones/tablets: stack branding and card into one centered column. The
    desktop row + flex-wrap makes the two wrapped lines stretch to fill the

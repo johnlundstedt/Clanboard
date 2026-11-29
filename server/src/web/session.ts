@@ -46,6 +46,36 @@ async function hmac(secret: string, message: string): Promise<Uint8Array> {
   return new Uint8Array(sig);
 }
 
+export async function signValue<T extends object>(
+  secret: string,
+  data: T,
+  ttlMs: number
+): Promise<string> {
+  const value = { ...data, exp: Date.now() + ttlMs };
+  const payload = bytesToB64Url(new TextEncoder().encode(JSON.stringify(value)));
+  const sig = bytesToB64Url(await hmac(secret, payload));
+  return `${payload}.${sig}`;
+}
+
+export async function verifyValue<T extends { exp?: number }>(
+  secret: string,
+  token: string
+): Promise<T | null> {
+  const i = token.lastIndexOf(".");
+  if (i <= 0) return null;
+  const payload = token.slice(0, i);
+  const sig = token.slice(i + 1);
+  const expected = bytesToB64Url(await hmac(secret, payload));
+  if (sig !== expected) return null;
+  try {
+    const value = JSON.parse(new TextDecoder().decode(b64UrlToBytes(payload))) as T;
+    if (typeof value.exp === "number" && value.exp > Date.now()) return value;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export async function signSession(
   secret: string,
   data: { userId: number; clanId: number; kioskDeviceId?: number | null },

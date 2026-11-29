@@ -4,10 +4,13 @@ import modules, { getClientModule } from "./modules/index.js";
 import {
   acceptInvite,
   checkPublicContent,
+  completeSocialSignup,
   endImpersonation,
   forgotPassword,
   getMe,
   getOperatorSession,
+  getSocialPendingSignup,
+  getSocialProviders,
   getTasks,
   login,
   logout,
@@ -15,6 +18,7 @@ import {
   setApiSession,
   setPassword,
   signup,
+  startSocialSignIn,
 } from "./api.js";
 import { ensureRealtime, haltRealtime, resetRealtimeCursor, usePolling } from "./realtime.js";
 import { applyTheme } from "./theme.js";
@@ -241,6 +245,15 @@ export default function App() {
     return <SignupScreen onLogin={() => navigate("/login")} />;
   }
 
+  if (!user && route.view === "social-signup") {
+    return (
+      <SocialSignupScreen
+        onDone={handleAuthDone}
+        onCancel={() => navigate("/login")}
+      />
+    );
+  }
+
   if (!user && route.view === "invite") {
     return <InviteScreen token={route.token} onDone={handleAuthDone} />;
   }
@@ -436,11 +449,12 @@ export default function App() {
           canManageBilling={!!user.is_admin}
           onManageBilling={() => navigate("/billing")}
         />
-        {view === "profile" ? (
+        {view === "profile" || route.view === "profile" ? (
           <ProfilePage
             user={user}
-            onDone={() => setView(null)}
+            onDone={() => { setView(null); navigate("/"); }}
             onSaved={loadSession}
+            socialLinked={!!route.socialLinked}
           />
         ) : Page ? (
           <Page
@@ -583,6 +597,55 @@ function ScreenBrand() {
   );
 }
 
+const SOCIAL_PROVIDER_LABELS = { google: "Google", microsoft: "Microsoft" };
+
+function SocialSignInButtons({ disabled }) {
+  const [providers, setProviders] = useState([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getSocialProviders()
+      .then((data) => {
+        if (active) setProviders(Array.isArray(data?.providers) ? data.providers : []);
+      })
+      .catch(() => {
+        if (active) setError("Social sign-in is unavailable right now.");
+      });
+    return () => { active = false; };
+  }, []);
+
+  function start(provider) {
+    setError("");
+    try {
+      startSocialSignIn(provider);
+    } catch {
+      setError("We couldn't start social sign-in. Please try again.");
+    }
+  }
+
+  if (!providers.length) {
+    return error ? <p className="small social-error" role="alert">{error}</p> : null;
+  }
+
+  return (
+    <div className="social-buttons">
+      {providers.map((provider) => (
+        <button
+          key={provider.id}
+          type="button"
+          className="social-button"
+          disabled={disabled}
+          onClick={() => start(provider.id)}
+        >
+          Continue with {SOCIAL_PROVIDER_LABELS[provider.id] ?? provider.label}
+        </button>
+      ))}
+      {error && <p className="small social-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 function NotFoundScreen({ onHome }) {
   return (
     <div className="login-wrap">
@@ -675,10 +738,105 @@ function SignupScreen({ onLogin }) {
             />
             <FieldError message={adminNameModeration.error} />
           </div>
+          <SocialSignInButtons disabled={busy} />
           {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
           <button className="primary" type="submit" disabled={busy}>{busy ? "Creating…" : "Create clan"}</button>
           <button type="button" className="small" style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer" }} onClick={onLogin}>
             Already have an account? Sign in
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function SocialSignupScreen({ onDone, onCancel }) {
+  const [pending, setPending] = useState(null);
+  const [clanName, setClanName] = useState("");
+  const [adminName, setAdminName] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const clanNameModeration = useModerationField("clan_name", checkPublicContent);
+  const adminNameModeration = useModerationField("admin_name", checkPublicContent);
+
+  useEffect(() => {
+    let active = true;
+    getSocialPendingSignup()
+      .then((data) => {
+        if (!active) return;
+        setPending(data);
+        const name = typeof data.name === "string" ? data.name.trim() : "";
+        const fallback = data.email.split("@")[0] || "New";
+        setAdminName(name);
+        setClanName(name ? `${name}'s Clan` : `${fallback}'s Clan`);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    return () => { active = false; };
+  }, []);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await clanNameModeration.check(clanName);
+      await adminNameModeration.check(adminName);
+      await completeSocialSignup({
+        clan_name: clanName.trim(),
+        admin_name: adminName.trim(),
+      });
+      await onDone();
+    } catch (err) {
+      clanNameModeration.capture(err);
+      adminNameModeration.capture(err);
+      if (!isModerationError(err)) setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const providerLabel = pending
+    ? SOCIAL_PROVIDER_LABELS[pending.provider] ?? pending.provider
+    : "";
+
+  return (
+    <div className="login-wrap">
+      <ScreenBrand />
+      <form className="card login-card" onSubmit={submit}>
+        <h2 style={{ margin: "1.25rem 0 0.4rem" }}>Finish creating your clan</h2>
+        <p className="small" style={{ margin: "0 0 1.5rem", color: "var(--muted)" }}>
+          {providerLabel ? `Signed in with ${providerLabel}. ` : ""}Confirm your details to start your 30-day trial.
+        </p>
+        <div style={{ display: "grid", gap: "0.6rem" }}>
+          <div className="field">
+            <input value={pending?.email ?? ""} readOnly aria-label="Verified email" />
+          </div>
+          <div className="field">
+            <input
+              value={clanName}
+              onChange={(e) => { setClanName(e.target.value); clanNameModeration.setError(""); }}
+              onBlur={() => clanNameModeration.check(clanName).catch(() => {})}
+              placeholder="Clan name"
+              autoFocus
+            />
+            <FieldError message={clanNameModeration.error} />
+          </div>
+          <div className="field">
+            <input
+              value={adminName}
+              onChange={(e) => { setAdminName(e.target.value); adminNameModeration.setError(""); }}
+              onBlur={() => adminNameModeration.check(adminName).catch(() => {})}
+              placeholder="Your name"
+              autoComplete="name"
+            />
+            <FieldError message={adminNameModeration.error} />
+          </div>
+          {error && <p className="small" role="alert" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
+          <button className="primary" type="submit" disabled={busy || !pending}>{busy ? "Creating…" : "Create clan"}</button>
+          <button type="button" className="small" style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer" }} onClick={onCancel}>
+            Cancel and sign in another way
           </button>
         </div>
       </form>
@@ -814,6 +972,7 @@ function LoginScreen({ onLogin, onSignup }) {
                 <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoFocus autoComplete="email" />
               </div>
               <PasswordInput leftIcon={<Lock size={18} />} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="current-password" />
+              <SocialSignInButtons disabled={busy} />
               {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
               <button className="primary" type="submit" disabled={busy} style={{ marginBottom: "1.25rem" }}>{busy ? "Signing in…" : "Sign in"}</button>
               <button type="button" className="small" style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer" }} onClick={() => { setMode("forgot"); setError(""); setPassword(""); }}>

@@ -58,6 +58,8 @@ image; keep secrets out of the image and out of version control.
 | `STRIPE_PRICE_MONTHLY` | unset | Stripe Price ID for the monthly plan |
 | `STRIPE_PRICE_YEARLY` | unset | Stripe Price ID for the yearly plan |
 | `MODERATION_ENABLED` | `1` | Enables server-side content moderation; `0`, `false`, `no`, `off`, or `disabled` turns enforcement off |
+| `SOCIAL_GOOGLE_CLIENT_ID` / `SOCIAL_GOOGLE_CLIENT_SECRET` / `SOCIAL_GOOGLE_CALLBACK_URL` | unset | Google OAuth client and callback; all three are required together |
+| `SOCIAL_MICROSOFT_CLIENT_ID` / `SOCIAL_MICROSOFT_CLIENT_SECRET` / `SOCIAL_MICROSOFT_CALLBACK_URL` | unset | Personal Microsoft OAuth client and callback; all three are required together |
 
 Numeric values must be positive integers, except `DELETION_GRACE_DAYS`, which
 may be zero. Provider secret keys and webhook
@@ -73,6 +75,37 @@ blocked terms. If an allowed term was flagged in synced calendar text, its flag
 is refreshed automatically without a manual resync. Credentials, API keys,
 password-reset values, and private operator support notes are excluded.
 
+#### Social sign-in (Google / personal Microsoft)
+
+Register the exact callback URL for each provider:
+
+- Google: `https://<host>/api/auth/social/google/callback`
+- Microsoft: `https://<host>/api/auth/social/microsoft/callback`
+
+Set the required variables for a provider to enable its sign-in button:
+
+| Google | Microsoft | Purpose |
+| --- | --- | --- |
+| `SOCIAL_GOOGLE_CLIENT_ID` | `SOCIAL_MICROSOFT_CLIENT_ID` | OAuth client/application ID |
+| `SOCIAL_GOOGLE_CLIENT_SECRET` | `SOCIAL_MICROSOFT_CLIENT_SECRET` | Server-only client secret |
+| `SOCIAL_GOOGLE_CALLBACK_URL` | `SOCIAL_MICROSOFT_CALLBACK_URL` | Absolute HTTP(S) callback URL registered with the provider |
+
+Use a Microsoft Entra application configured for personal Microsoft accounts
+(consumers), not a work/school tenant. `SOCIAL_MICROSOFT_AUTHORITY` may be set
+to `consumers`; any other authority is rejected.
+
+Endpoint overrides are optional and must be absolute HTTP(S) URLs:
+`SOCIAL_GOOGLE_ISSUER`, `SOCIAL_GOOGLE_AUTHORIZATION_URL`,
+`SOCIAL_GOOGLE_TOKEN_URL`, `SOCIAL_GOOGLE_JWKS_URL`, and the matching
+`SOCIAL_MICROSOFT_ISSUER`, `SOCIAL_MICROSOFT_AUTHORIZATION_URL`,
+`SOCIAL_MICROSOFT_TOKEN_URL`, `SOCIAL_MICROSOFT_JWKS_URL`. Defaults target
+Google accounts and the Microsoft `consumers` endpoints. Microsoft overrides
+must remain on `/consumers/` endpoints.
+
+`GOOGLE_API_KEY` is the separate calendar API key; it does not enable Google
+social sign-in. Client secrets and social state cookies are server-only and are
+never returned to the browser.
+
 ## URLs and sessions
 
 | Path | Purpose |
@@ -80,6 +113,8 @@ password-reset values, and private operator support notes are excluded.
 | `/` | Marketing page when signed out, app shell when signed in |
 | `/login` | Email/password sign-in |
 | `/signup` | Create a new clan |
+| `/social-signup` | Finish social signup after a verified provider callback |
+| `/profile` | Personal settings and social sign-in links |
 | `/onboarding` | First-login family and wall-display setup |
 | `/invite?token=…` | Accept an invitation |
 | `/admin[/section]` | Clan admin |
@@ -149,6 +184,8 @@ requests when no sender is configured.
 docker build -t clanboard .
 docker run -p 3001:3001 -e SESSION_SECRET=change-me -e ADMIN_EMAIL=admin@example.com -e ADMIN_PASSWORD=change-me \
   -e OPERATOR_USERNAME=operator -e OPERATOR_SECRET=change-me-too \
+  -e SOCIAL_GOOGLE_CLIENT_ID=... -e SOCIAL_GOOGLE_CLIENT_SECRET=... \
+  -e SOCIAL_GOOGLE_CALLBACK_URL=https://clanboard.example/api/auth/social/google/callback \
   -v $(pwd)/data:/app/data clanboard
 ```
 
@@ -175,6 +212,13 @@ npx wrangler secret put ADMIN_PASSWORD
 npx wrangler secret put OPERATOR_USERNAME
 npx wrangler secret put OPERATOR_SECRET
 npx wrangler secret put RESEND_API_KEY
+# Optional social sign-in configuration (set all three per enabled provider):
+npx wrangler secret put SOCIAL_GOOGLE_CLIENT_ID
+npx wrangler secret put SOCIAL_GOOGLE_CLIENT_SECRET
+npx wrangler secret put SOCIAL_GOOGLE_CALLBACK_URL
+npx wrangler secret put SOCIAL_MICROSOFT_CLIENT_ID
+npx wrangler secret put SOCIAL_MICROSOFT_CLIENT_SECRET
+npx wrangler secret put SOCIAL_MICROSOFT_CALLBACK_URL
 # Optional tenant/billing configuration (defaults apply when unset):
 npx wrangler secret put CLAN_NAME
 npx wrangler secret put TRIAL_DAYS

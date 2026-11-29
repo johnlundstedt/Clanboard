@@ -1,3 +1,18 @@
+export type SocialProviderId = "google" | "microsoft";
+
+export interface SocialProviderConfig {
+  id: SocialProviderId;
+  label: string;
+  clientId: string;
+  clientSecret: string;
+  callbackUrl: string;
+  issuer: string;
+  audience: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  jwksUrl: string;
+}
+
 export interface AppConfig {
   defaultClan: {
     adminEmail: string;
@@ -12,6 +27,9 @@ export interface AppConfig {
   operator: {
     username: string;
     secret?: string;
+  };
+  session: {
+    secret: string;
   };
   trialDays: number;
   inviteTtlHours: number;
@@ -31,6 +49,10 @@ export interface AppConfig {
       secretKey?: string;
       verifyUrl: string;
     };
+  };
+  social: {
+    google?: SocialProviderConfig;
+    microsoft?: SocialProviderConfig;
   };
 }
 
@@ -53,6 +75,23 @@ const DEFAULTS = {
   turnstileVerifyUrl: "https://challenges.cloudflare.com/turnstile/v0/siteverify",
   recaptchaVerifyUrl: "https://www.google.com/recaptcha/api/siteverify",
 };
+
+const SOCIAL_ENDPOINTS = {
+  google: {
+    label: "Google",
+    issuer: "https://accounts.google.com",
+    authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenEndpoint: "https://oauth2.googleapis.com/token",
+    jwksUrl: "https://www.googleapis.com/oauth2/v3/certs",
+  },
+  microsoft: {
+    label: "Microsoft",
+    issuer: "https://login.microsoftonline.com/consumers/v2.0",
+    authorizationEndpoint: "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize",
+    tokenEndpoint: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+    jwksUrl: "https://login.microsoftonline.com/consumers/discovery/v2.0/keys",
+  },
+} as const;
 
 function read(source: ConfigSource, name: string): string | undefined {
   const candidate = source as Record<string, unknown>;
@@ -115,6 +154,9 @@ export function loadConfig(source: ConfigSource): AppConfig {
         optionalText(source, "OPERATOR_PASSWORD") ??
         optionalText(source, "INSTANCE_OPERATOR_SECRET"),
     },
+    session: {
+      secret: text(source, "SESSION_SECRET", "clanboard-dev-secret-change-me"),
+    },
     trialDays: positiveInt(source, "TRIAL_DAYS", DEFAULTS.trialDays),
     inviteTtlHours: positiveInt(source, "INVITE_TTL_HOURS", DEFAULTS.inviteTtlHours),
     deletionGraceDays: nonNegativeInt(source, "DELETION_GRACE_DAYS", DEFAULTS.deletionGraceDays),
@@ -137,6 +179,7 @@ export function loadConfig(source: ConfigSource): AppConfig {
       ),
       captcha: buildCaptchaConfig(source),
     },
+    social: buildSocialConfig(source),
   };
 }
 
@@ -152,6 +195,87 @@ function buildCaptchaConfig(source: ConfigSource): AppConfig["abuse"]["captcha"]
     provider,
     secretKey,
     verifyUrl,
+  };
+}
+
+function requireAbsoluteUrl(value: string, name: string): string {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("invalid protocol");
+    return value;
+  } catch {
+    throw new Error(`${name} must be an absolute HTTP URL`);
+  }
+}
+
+function buildSocialProvider(
+  source: ConfigSource,
+  id: SocialProviderConfig["id"],
+  prefix: string,
+  defaults: (typeof SOCIAL_ENDPOINTS)[SocialProviderConfig["id"]]
+): SocialProviderConfig | undefined {
+  const clientId = optionalText(source, `${prefix}_CLIENT_ID`);
+  const clientSecret = optionalText(source, `${prefix}_CLIENT_SECRET`);
+  const callbackUrl = optionalText(source, `${prefix}_CALLBACK_URL`);
+  if (!clientId && !clientSecret && !callbackUrl) return undefined;
+  if (!clientId || !clientSecret || !callbackUrl) {
+    throw new Error(`${prefix} requires client id, client secret, and callback URL`);
+  }
+
+  const authority = id === "microsoft" ? optionalText(source, "SOCIAL_MICROSOFT_AUTHORITY") : undefined;
+  if (authority && authority.toLowerCase() !== "consumers") {
+    throw new Error("SOCIAL_MICROSOFT_AUTHORITY must be 'consumers' for personal accounts");
+  }
+
+  const issuer = requireAbsoluteUrl(
+    optionalText(source, `${prefix}_ISSUER`) || defaults.issuer,
+    `${prefix}_ISSUER`
+  );
+  const authorizationEndpoint = requireAbsoluteUrl(
+    optionalText(source, `${prefix}_AUTHORIZATION_URL`) || defaults.authorizationEndpoint,
+    `${prefix}_AUTHORIZATION_URL`
+  );
+  const tokenEndpoint = requireAbsoluteUrl(
+    optionalText(source, `${prefix}_TOKEN_URL`) || defaults.tokenEndpoint,
+    `${prefix}_TOKEN_URL`
+  );
+  const jwksUrl = requireAbsoluteUrl(
+    optionalText(source, `${prefix}_JWKS_URL`) || defaults.jwksUrl,
+    `${prefix}_JWKS_URL`
+  );
+
+  if (
+    id === "microsoft" &&
+    ![issuer, authorizationEndpoint, tokenEndpoint, jwksUrl].every((value) =>
+      value.includes("/consumers/")
+    )
+  ) {
+    throw new Error("Microsoft social endpoints must use the personal accounts authority");
+  }
+
+  return {
+    id,
+    label: defaults.label,
+    clientId,
+    clientSecret,
+    callbackUrl: requireAbsoluteUrl(callbackUrl, `${prefix}_CALLBACK_URL`),
+    issuer,
+    audience: clientId,
+    authorizationEndpoint,
+    tokenEndpoint,
+    jwksUrl,
+  };
+}
+
+function buildSocialConfig(source: ConfigSource): AppConfig["social"] {
+  return {
+    google: buildSocialProvider(source, "google", "SOCIAL_GOOGLE", SOCIAL_ENDPOINTS.google),
+    microsoft: buildSocialProvider(
+      source,
+      "microsoft",
+      "SOCIAL_MICROSOFT",
+      SOCIAL_ENDPOINTS.microsoft
+    ),
   };
 }
 

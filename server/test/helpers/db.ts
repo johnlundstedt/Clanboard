@@ -41,6 +41,7 @@ export interface TestDatabase {
 
 export const ALL_TABLES = [
   "users",
+  "external_identities",
   "member_roles",
   "role_modules",
   "modules",
@@ -152,13 +153,32 @@ export async function getTestR2(): Promise<R2Bucket> {
   return r2Binding!;
 }
 
+function isD1SyncRace(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("message?.id === id") || message.includes("sync-fetch");
+}
+
+async function withD1Retry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!isD1SyncRace(error)) throw error;
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 export async function makeD1Database(): Promise<TestDatabase> {
   const raw = await ensureMiniflare();
   // Module migrate() blocks are multi-statement; real D1 only accepts one
   // statement per prepare/exec, so split exactly like the worker entry does
   // (d1Raw.exec) before handing each statement to the raw binding.
   const d1Sql = {
-    exec: (s: string) => {
+    exec: async (s: string) => {
       // Miniflare's exec() rejects multi-line DDL, so split into single
       // statements and run each via prepare() — same as the worker entry
       // (d1Raw.exec) does against real D1.
@@ -166,14 +186,16 @@ export async function makeD1Database(): Promise<TestDatabase> {
         .split(/;\s*\n/)
         .map((p) => p.trim().replace(/;\s*$/, ""))
         .filter(Boolean)) {
-        raw.prepare(statement).run();
+        await withD1Retry(() => raw.prepare(statement).run());
       }
       return undefined;
     },
     prepare: (q: string) =>
       ({
-        run: (...args: unknown[]) => raw.prepare(q).bind(...args).run(),
-        all: (...args: unknown[]) => raw.prepare(q).bind(...args).all(),
+        run: (...args: unknown[]) =>
+          withD1Retry(() => raw.prepare(q).bind(...args).run()),
+        all: (...args: unknown[]) =>
+          withD1Retry(() => raw.prepare(q).bind(...args).all()),
       }) as unknown,
   } as unknown as MigratableDatabase;
   if (!d1Migrated) {

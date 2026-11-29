@@ -19,6 +19,15 @@ assert(
   "verification APIs are removed"
 );
 
+assert(source.includes('export const getSocialProviders = () => req("/auth/social/providers");'));
+assert(source.includes('export const getSocialSecurity = () => req("/auth/social/security");'));
+assert(source.includes('export const getSocialPendingSignup = () => req("/auth/social/pending");'));
+assert(source.includes('export const startSocialSignIn = (provider, intent = "login") =>'));
+assert(source.includes("window.location.assign(`/api/auth/social/${provider}/start?intent=${intent}`)"));
+assert(source.includes('export const completeSocialSignup = (details) =>'));
+assert(source.includes('req("/auth/social/signup"'));
+assert(source.includes('export const unlinkSocialProvider = (provider) =>'));
+assert(source.includes('req("/auth/social/unlink"'));
 assert(source.includes("export const login = (email, password) =>"));
 assert(source.includes("JSON.stringify({ email, password })"));
 assert(source.includes("export const forgotPassword = (email) =>"));

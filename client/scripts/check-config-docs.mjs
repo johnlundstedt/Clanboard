@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const readme = readFileSync(join(root, "README.md"), "utf8");
+const config = readFileSync(join(root, "server", "src", "core", "config.ts"), "utf8");
+const spec = readFileSync(join(root, "docs", "spec.md"), "utf8");
+const delta = readFileSync(
+  join(
+    root,
+    "openspec",
+    "changes",
+    "consumer-social-sign-in",
+    "specs",
+    "social-sign-in",
+    "spec.md"
+  ),
+  "utf8"
+);
+
+const names = [
+  "SOCIAL_GOOGLE_CLIENT_ID",
+  "SOCIAL_GOOGLE_CLIENT_SECRET",
+  "SOCIAL_GOOGLE_CALLBACK_URL",
+  "SOCIAL_GOOGLE_ISSUER",
+  "SOCIAL_GOOGLE_AUTHORIZATION_URL",
+  "SOCIAL_GOOGLE_TOKEN_URL",
+  "SOCIAL_GOOGLE_JWKS_URL",
+  "SOCIAL_MICROSOFT_CLIENT_ID",
+  "SOCIAL_MICROSOFT_CLIENT_SECRET",
+  "SOCIAL_MICROSOFT_CALLBACK_URL",
+  "SOCIAL_MICROSOFT_AUTHORITY",
+  "SOCIAL_MICROSOFT_ISSUER",
+  "SOCIAL_MICROSOFT_AUTHORIZATION_URL",
+  "SOCIAL_MICROSOFT_TOKEN_URL",
+  "SOCIAL_MICROSOFT_JWKS_URL",
+];
+
+for (const name of names) {
+  assert(readme.includes(name), `README documents ${name}`);
+  const prefix = name.startsWith("SOCIAL_GOOGLE_") ? "SOCIAL_GOOGLE" : "SOCIAL_MICROSOFT";
+  const suffix = name.slice(prefix.length);
+  assert(config.includes(`"${prefix}"`), `config loader uses ${prefix}`);
+  assert(config.includes(suffix), `config loader reads ${name}`);
+}
+
+assert(
+  readme.includes("/api/auth/social/google/callback"),
+  "README documents the Google callback URL"
+);
+assert(
+  readme.includes("/api/auth/social/microsoft/callback"),
+  "README documents the Microsoft callback URL"
+);
+assert(readme.includes("GOOGLE_API_KEY"), "README distinguishes the calendar API key");
+
+const specText = spec.toLocaleLowerCase();
+const deltaText = delta.toLocaleLowerCase();
+for (const phrase of [
+  "google and personal microsoft",
+  "verified email",
+  "auto-link",
+  "pending social signup",
+  "profile → security",
+  "last sign-in method",
+  "passwordless",
+  "impersonated",
+]) {
+  assert(specText.includes(phrase), `docs/spec.md covers ${phrase}`);
+  assert(deltaText.includes(phrase), `delta spec covers ${phrase}`);
+}
+
+console.log("social configuration docs verified");

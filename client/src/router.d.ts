@@ -2,12 +2,14 @@ export type AppView =
   | "home"
   | "login"
   | "signup"
+  | "social-signup"
   | "onboarding"
   | "invite"
   | "kiosk"
   | "billing"
   | "admin"
   | "operator"
+  | "profile"
   | "notfound";
 
 export interface ClanRoute {
@@ -16,6 +18,8 @@ export interface ClanRoute {
   success?: boolean;
   section?: string | null;
   pair?: boolean;
+  security?: boolean;
+  socialLinked?: boolean;
 }
 
 export function readClanRoute(pathname?: string, search?: string): ClanRoute;

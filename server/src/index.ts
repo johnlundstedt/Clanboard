@@ -91,7 +91,7 @@ initContainerDb(drizzleDb);
 await initModules(drizzleDb, db);
 await ensureOperatorBootstrap(drizzleDb);
 
-const secret = process.env.SESSION_SECRET || "clanboard-dev-secret-change-me";
+const secret = getConfig().session.secret;
 const security = createSecurity(drizzleDb, secret, process.env.NODE_ENV === "production");
 initSecurity(security);
 

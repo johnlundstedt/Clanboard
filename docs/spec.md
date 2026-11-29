@@ -18,6 +18,17 @@ Reviewed an existing open-source project (Kinboard) as prior art — similar goa
 - Each member has: name, photo (uploaded), birthday, role (adult/older-kid/younger-kid)
 - Used across modules — task assignment, avatars, dashboard, birthday display
 
+## Sign-in and account linking
+- Google and personal Microsoft sign-in buttons appear on login and signup when the provider is configured; work/school Microsoft tenants and unconfigured providers are not offered
+- A provider flow is bound to the initiating browser with short-lived signed state and PKCE; missing, mismatched, expired, or replayed callbacks are rejected before any identity, user, or session is created
+- Provider identities are accepted only with a stable subject and verified email address; unverified or missing email data is rejected
+- A verified provider email that matches exactly one eligible login user auto-links the identity and signs that user in; ambiguous, unmatched, already-linked-to-another-user, or ineligible accounts do not sign in
+- Disabled, locked, kiosk, system, operator, and impersonated sessions are ineligible for social sign-in and social linking
+- An unmatched identity either starts pending social signup or is linked explicitly from Profile → Security by an authenticated, non-impersonated session
+- Social signup shows the provider-verified email as read-only, asks for clan and admin names, then creates the clan, verified billing identity, passwordless owner, and default setup in one step; the 30-day trial starts at signup completion and onboarding opens without a forced-password screen
+- Social-created users have no local password; the last sign-in method cannot be unlinked, so unlinking the final provider is refused
+- Profile → Security shows configured providers, linked providers, remaining sign-in methods, and link/unlink controls with clear last-method messaging; successful unlinks are audited
+
 ## Core Features (v1)
 
 ### 1. Calendar
@@ -158,7 +169,7 @@ This is a first-class architectural constraint, not just a feature:
 - Apple Calendar / CalDAV sync alongside Google
 
 ## Operational Notes
-- Tenant entry points are `/signup`, `/login`, `/onboarding`, `/invite?token=…`, `/operator`, `/admin`, `/billing`, and `/kiosk`; README is the canonical setup and migration guide
-- Signup requires configured email delivery, mails a temporary password, and starts the trial on first successful login; one trial is allowed per billing email; inactive/restricted clans block member-facing changes and kiosk pairing
+- Tenant entry points are `/signup`, `/social-signup`, `/login`, `/profile`, `/onboarding`, `/invite?token=…`, `/operator`, `/admin`, `/billing`, and `/kiosk`; README is the canonical setup and migration guide
+- Email signup requires configured email delivery, mails a temporary password, and starts the trial on first successful login; social signup creates a passwordless owner with a verified billing identity and starts the trial at signup completion; one trial is allowed per billing email; inactive/restricted clans block member-facing changes and kiosk pairing
 - SQLite deployments use WAL-safe backups; D1 deployments use exports; upload/R2 assets must be backed up separately and restores rehearsed before migration
 - One browser session belongs to one clan: log out and sign in with a different email to switch clans; kiosk sessions are bound further to one device and show an unpaired screen after revocation

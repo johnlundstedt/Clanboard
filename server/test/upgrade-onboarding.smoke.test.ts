@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { getMePayload } from "../src/core/auth.js";
 import { getClanAccess } from "../src/core/clan-status.js";
+import { initConfig } from "../src/core/config.js";
 import { ONBOARDING_BACKFILL_SETTING, ensureTenantSchema } from "../src/core/tenant-migration.js";
 import * as s from "../src/schema.js";
 import { makeSqliteDatabase, type TestDatabase } from "./helpers/db.js";
@@ -10,6 +11,16 @@ describe("upgrade onboarding smoke", () => {
   let db: TestDatabase;
 
   beforeAll(async () => {
+    initConfig({
+      SESSION_SECRET: "test-session-secret",
+      SOCIAL_GOOGLE_CLIENT_ID: "smoke-google-client",
+      SOCIAL_GOOGLE_CLIENT_SECRET: "smoke-google-secret",
+      SOCIAL_GOOGLE_CALLBACK_URL: "https://app.test/api/auth/social/google/callback",
+      SOCIAL_GOOGLE_ISSUER: "https://smoke-social.test/issuer",
+      SOCIAL_GOOGLE_AUTHORIZATION_URL: "https://smoke-social.test/issuer/authorize",
+      SOCIAL_GOOGLE_TOKEN_URL: "https://smoke-social.test/token",
+      SOCIAL_GOOGLE_JWKS_URL: "https://smoke-social.test/jwks",
+    });
     db = await makeSqliteDatabase();
     await db.reset();
   });

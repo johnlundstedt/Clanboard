@@ -97,8 +97,8 @@ for (const backend of backends) {
         admin_name: "Alex",
       });
 
-      await activateOwnerOnFirstLogin(db.db, alpha.admin);
-      await activateOwnerOnFirstLogin(db.db, beta.admin);
+      await activateOwnerOnFirstLogin(db.db, { ...alpha.admin, clan_id: alpha.clan.id });
+      await activateOwnerOnFirstLogin(db.db, { ...beta.admin, clan_id: beta.clan.id });
 
       const alphaToken = await signSession(SECRET, {
         userId: alpha.admin.id,

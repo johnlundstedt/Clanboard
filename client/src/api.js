@@ -62,6 +62,19 @@ async function req(path, options = {}) {
 
 // --- Auth --------------------------------------------------------------------
 export const getMe = () => req("/auth/me");
+export const getSocialProviders = () => req("/auth/social/providers");
+export const getSocialSecurity = () => req("/auth/social/security");
+export const getSocialPendingSignup = () => req("/auth/social/pending");
+export const startSocialSignIn = (provider, intent = "login") => {
+  window.location.assign(`/api/auth/social/${provider}/start?intent=${intent}`);
+};
+export const completeSocialSignup = (details) =>
+  req("/auth/social/signup", { method: "POST", body: JSON.stringify(details) });
+export const unlinkSocialProvider = (provider) =>
+  req("/auth/social/unlink", {
+    method: "POST",
+    body: JSON.stringify({ provider }),
+  });
 export const login = (email, password) =>
   req("/auth/login", {
     method: "POST",

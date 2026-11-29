@@ -89,6 +89,21 @@ export interface Env {
   TRIAL_DAYS?: string;
   DELETION_GRACE_DAYS?: string;
   MODERATION_ENABLED?: string;
+  SOCIAL_GOOGLE_CLIENT_ID?: string;
+  SOCIAL_GOOGLE_CLIENT_SECRET?: string;
+  SOCIAL_GOOGLE_CALLBACK_URL?: string;
+  SOCIAL_GOOGLE_ISSUER?: string;
+  SOCIAL_GOOGLE_AUTHORIZATION_URL?: string;
+  SOCIAL_GOOGLE_TOKEN_URL?: string;
+  SOCIAL_GOOGLE_JWKS_URL?: string;
+  SOCIAL_MICROSOFT_CLIENT_ID?: string;
+  SOCIAL_MICROSOFT_CLIENT_SECRET?: string;
+  SOCIAL_MICROSOFT_CALLBACK_URL?: string;
+  SOCIAL_MICROSOFT_AUTHORITY?: string;
+  SOCIAL_MICROSOFT_ISSUER?: string;
+  SOCIAL_MICROSOFT_AUTHORIZATION_URL?: string;
+  SOCIAL_MICROSOFT_TOKEN_URL?: string;
+  SOCIAL_MICROSOFT_JWKS_URL?: string;
   QUOTA_MEMBERS?: string;
   QUOTA_CALENDARS?: string;
   QUOTA_UPLOAD_BYTES?: string;
@@ -229,7 +244,7 @@ async function ensureApp(env: Env): Promise<void> {
     const db = drizzleFromD1(env.CLANBOARD);
     initContainerDb(db);
 
-    const secret = env.SESSION_SECRET || "clanboard-worker-session-secret-change-me";
+    const secret = getConfig().session.secret;
     const security = createSecurity(db, secret, true);
     initSecurity(security);
 
@@ -351,8 +366,14 @@ export default {
     // ASSETS.fetch bypasses run_worker_first, so "/" here is the app's
     // index.html; "/home" is home.html (asset html_handling drops ".html").
     const url = new URL(request.url);
+    initConfig(env);
     if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
-      const target = (await hasValidSession(request.headers.get("Cookie"), env.SESSION_SECRET)) ? "/" : "/home";
+      const target = (await hasValidSession(
+        request.headers.get("Cookie"),
+        getConfig().session.secret
+      ))
+        ? "/"
+        : "/home";
       return env.ASSETS.fetch(new URL(target, url).toString()) as unknown as Response;
     }
     if (url.pathname.startsWith("/c/") && (request.method === "GET" || request.method === "HEAD")) {

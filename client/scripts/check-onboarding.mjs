@@ -14,6 +14,26 @@ assert(app.includes('navigate(me?.onboarding_required ? "/onboarding" : "/")'));
 assert(app.includes("user.onboarding_required || route.view === \"onboarding\""));
 assert(app.includes("<OnboardingWizard user={user} onDone={handleOnboardingDone} />"));
 
+const socialSignupStart = app.indexOf("<SocialSignupScreen");
+const socialSignupRoute = app.slice(
+  socialSignupStart,
+  app.indexOf("/>", socialSignupStart)
+);
+assert(
+  socialSignupRoute.includes("onDone={handleAuthDone}"),
+  "social signup reuses the normal auth decision path"
+);
+const forcedPasswordIndex = app.indexOf("if (user.must_change_password)");
+const onboardingIndex = app.indexOf('if (user.onboarding_required || route.view === "onboarding")');
+assert(
+  forcedPasswordIndex >= 0 && onboardingIndex > forcedPasswordIndex,
+  "forced password change remains the only gate before onboarding"
+);
+assert(
+  !socialSignupRoute.includes("SetPasswordScreen"),
+  "social signup never routes to a forced-password screen"
+);
+
 assert(api.includes("err.errors = errorBody.errors"), "row errors reach the wizard");
 assert(api.includes('req("/onboarding/complete"'));
 

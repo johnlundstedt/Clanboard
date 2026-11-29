@@ -9,12 +9,14 @@ import { getPricingConfig } from "./pricing.js";
 import {
   billingIdentities,
   clans,
+  externalIdentities,
   membersRoles,
   modules,
   roleModules,
   users,
 } from "../schema.js";
 import { assertContentAllowed } from "./moderation.js";
+import { findIdentityById } from "./social-identities.js";
 
 export interface SignupInput {
   clan_name?: unknown;
@@ -22,19 +24,31 @@ export interface SignupInput {
   admin_name?: unknown;
 }
 
-export interface SignupResult {
+export interface SignupBaseResult {
   clan: { id: number; name: string };
   billing: { id: number; email: string; clanId: number };
   admin: PublicUser;
+}
+
+export interface SignupResult extends SignupBaseResult {
   temporaryPassword: string;
+}
+
+export interface SocialSignupResult extends SignupBaseResult {
+  identityId: number;
 }
 
 interface SignupValues {
   clanName: string;
   email: string;
   adminName: string;
-  temporaryPassword: string;
-  passwordHash: string;
+  passwordHash: string | null;
+  mustChangePassword: boolean;
+  verifiedAt: string | null;
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  activatedAt: string;
+  identityId?: number;
   currency: string;
   priceMonthly: number;
   priceYearly: number;
@@ -106,7 +120,7 @@ async function assertOwnerEmailAvailable(db: DbClient, email: string) {
   if (existing) throw new HttpError(409, "That email is already registered");
 }
 
-async function loadResult(db: DbClient, values: SignupValues): Promise<SignupResult> {
+async function loadResult(db: DbClient, values: SignupValues): Promise<SignupBaseResult> {
   const row = await db
     .select({
       clanId: clans.id,
@@ -164,7 +178,6 @@ async function loadResult(db: DbClient, values: SignupValues): Promise<SignupRes
     clan: { id: row.clanId, name: row.clanName },
     billing: { id: row.billingId, email: row.billingEmail, clanId: row.billingClanId },
     admin,
-    temporaryPassword: values.temporaryPassword,
   };
 }
 
@@ -187,6 +200,9 @@ function insertWithReturning(db: DbClient, values: SignupValues): void {
     .values({
       email: values.email,
       clanId: sql`(SELECT id FROM ${clans} ORDER BY id DESC LIMIT 1)`,
+      verifiedAt: values.verifiedAt,
+      trialStartedAt: values.trialStartedAt,
+      trialEndsAt: values.trialEndsAt,
     })
     .returning()
     .get();
@@ -199,10 +215,21 @@ function insertWithReturning(db: DbClient, values: SignupValues): void {
       passwordHash: values.passwordHash,
       isAdmin: true,
       loginEnabled: true,
-      mustChangePassword: true,
+      mustChangePassword: values.mustChangePassword,
     })
     .returning()
     .get();
+  if (values.identityId) {
+    sync
+      .update(externalIdentities)
+      .set({
+        userId: sql`(SELECT id FROM ${users} WHERE ${users.email} = ${values.email})`,
+        pendingExpiresAt: null,
+        lastUsedAt: values.activatedAt,
+      })
+      .where(eq(externalIdentities.id, values.identityId))
+      .run();
+  }
   sync
     .insert(modules)
     .values(
@@ -232,7 +259,7 @@ function insertWithReturning(db: DbClient, values: SignupValues): void {
   }
 }
 
-async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<SignupResult> {
+async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<SignupBaseResult> {
   const clanId = sql`(SELECT id FROM ${clans} ORDER BY id DESC LIMIT 1)`;
   const billingClanId = sql`(SELECT clan_id FROM ${billingIdentities} WHERE ${billingIdentities.email} = ${values.email})`;
   const roleQueries = roleSeedData().flatMap((role) => {
@@ -262,7 +289,13 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
       priceMonthly: values.priceMonthly,
       priceYearly: values.priceYearly,
     }),
-    db.insert(billingIdentities).values({ email: values.email, clanId }),
+    db.insert(billingIdentities).values({
+      email: values.email,
+      clanId,
+      verifiedAt: values.verifiedAt,
+      trialStartedAt: values.trialStartedAt,
+      trialEndsAt: values.trialEndsAt,
+    }),
     db.insert(users).values({
       clanId: billingClanId,
       name: values.adminName,
@@ -270,7 +303,7 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
       passwordHash: values.passwordHash,
       isAdmin: true,
       loginEnabled: true,
-      mustChangePassword: true,
+      mustChangePassword: values.mustChangePassword,
     }),
     db
       .insert(modules)
@@ -279,6 +312,18 @@ async function insertWithBatch(db: BatchClient, values: SignupValues): Promise<S
       )
       .onConflictDoNothing(),
     ...roleQueries,
+    ...(values.identityId
+      ? [
+          db
+            .update(externalIdentities)
+            .set({
+              userId: sql`(SELECT id FROM ${users} WHERE ${users.email} = ${values.email})`,
+              pendingExpiresAt: null,
+              lastUsedAt: values.activatedAt,
+            })
+            .where(eq(externalIdentities.id, values.identityId)),
+        ]
+      : []),
   ]);
   return loadResult(db, values);
 }
@@ -293,19 +338,71 @@ export async function signupClan(db: DbClient, body: SignupInput): Promise<Signu
     clanName: validated.clanName,
     email: validated.email,
     adminName: validated.adminName,
-    temporaryPassword,
     passwordHash: hashPassword(temporaryPassword),
+    mustChangePassword: true,
+    verifiedAt: null,
+    trialStartedAt: null,
+    trialEndsAt: null,
+    activatedAt: new Date().toISOString(),
     currency: pricing.currency,
     priceMonthly: pricing.monthly,
     priceYearly: pricing.yearly,
   };
 
-  if (hasBatch(db)) return insertWithBatch(db, values);
+  if (hasBatch(db)) {
+    return { ...(await insertWithBatch(db, values)), temporaryPassword };
+  }
 
   const transactional = db as DbClient & {
     transaction?: (fn: (tx: DbClient) => void) => void;
   };
   if (!transactional.transaction) throw new HttpError(500, "Signup transactions are unavailable");
   transactional.transaction((tx) => insertWithReturning(tx, values));
-  return loadResult(db, values);
+  return { ...(await loadResult(db, values)), temporaryPassword };
+}
+
+export async function socialSignupClan(
+  db: DbClient,
+  body: SignupInput,
+  identityId: number
+): Promise<SocialSignupResult> {
+  const identity = await findIdentityById(db, identityId);
+  if (!identity || !identity.email || !identity.emailVerifiedAt || identity.userId) {
+    throw badRequest("Social signup identity is not pending");
+  }
+  const validated = await validateSignup(db, { ...body, billing_email: identity.email });
+  if (validated.email !== identity.email) throw badRequest("Invalid billing email");
+  await assertTrialEligible(db, validated.email);
+  await assertOwnerEmailAvailable(db, validated.email);
+  const pricing = await getPricingConfig(db);
+  const now = new Date().toISOString();
+  const trialEndsAt = new Date(
+    Date.now() + getConfig().trialDays * 24 * 60 * 60 * 1000
+  ).toISOString();
+  const values: SignupValues = {
+    clanName: validated.clanName,
+    email: validated.email,
+    adminName: validated.adminName,
+    passwordHash: null,
+    mustChangePassword: false,
+    verifiedAt: now,
+    trialStartedAt: now,
+    trialEndsAt,
+    activatedAt: now,
+    identityId,
+    currency: pricing.currency,
+    priceMonthly: pricing.monthly,
+    priceYearly: pricing.yearly,
+  };
+
+  if (hasBatch(db)) {
+    return { ...(await insertWithBatch(db, values)), identityId };
+  }
+
+  const transactional = db as DbClient & {
+    transaction?: (fn: (tx: DbClient) => void) => void;
+  };
+  if (!transactional.transaction) throw new HttpError(500, "Signup transactions are unavailable");
+  transactional.transaction((tx) => insertWithReturning(tx, values));
+  return { ...(await loadResult(db, values)), identityId };
 }

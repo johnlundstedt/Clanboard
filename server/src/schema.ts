@@ -259,6 +259,28 @@ export const users = sqliteTable(
   ]
 );
 
+export const externalIdentities = sqliteTable(
+  "external_identities",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    provider: text("provider").notNull(),
+    providerSubject: text("provider_subject").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    email: text("email"),
+    emailVerifiedAt: text("email_verified_at"),
+    lastUsedAt: text("last_used_at"),
+    pendingExpiresAt: text("pending_expires_at"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(datetime('now'))`),
+  },
+  (t) => [
+    uniqueIndex("idx_external_identities_provider_subject").on(t.provider, t.providerSubject),
+    index("idx_external_identities_user").on(t.userId),
+    index("idx_external_identities_email").on(t.email),
+  ]
+);
+
 export const roleModules = sqliteTable(
   "role_modules",
   {
