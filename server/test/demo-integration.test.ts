@@ -65,20 +65,28 @@ it("signs in to the seeded Fraser dashboard with the published demo credentials"
   );
   expect(login.status).toBe(200);
   const user = await login.json();
-  expect(user).toMatchObject({ email: "demo@clanboard.app", name: "Claire Fraser", is_admin: true });
+  expect(user).toMatchObject({ email: "demo@clanboard.app", name: "Claire", is_admin: true });
   const setCookie = login.headers.get("set-cookie");
   expect(setCookie).toBeTruthy();
   const sessionCookie = setCookie!.match(/clanboard_session=[^;,]+/)?.[0];
   expect(sessionCookie).toBeTruthy();
   const cookie = sessionCookie!;
 
+  const settings = await api("/api/admin/settings", cookie);
+  expect(settings.family_name).toBe("Fraser");
+
   const dashboard = await api("/api/dashboard", cookie);
   expect(dashboard.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   expect(["breakfast", "lunch", "dinner", "snack"].every((slot) => dashboard.todayMeals[slot])).toBe(true);
 
   const tasks = await api("/api/tasks", cookie);
-  expect(tasks).toHaveLength(14);
+  expect(tasks).toHaveLength(24);
   expect(tasks.some((task: any) => task.name === "Unload the dishwasher")).toBe(true);
+  expect(tasks.find((task: any) => task.name === "Unload the dishwasher").assignees.map((a: any) => a.name)).toEqual(["Claire", "Jamie"]);
+  const dueToday = tasks.filter((task: any) => !task.recurrence_type && task.due_at === dashboard.date);
+  expect(dueToday).toHaveLength(10);
+  expect(dueToday.filter((task: any) => task.completed_at)).toHaveLength(5);
+  expect(dueToday.filter((task: any) => !task.completed_at)).toHaveLength(5);
 
   const lists = await api("/api/lists", cookie);
   expect(lists.map((list: any) => list.name)).toEqual(["Walmart", "Costco", "Target", "CVS"]);

@@ -50,7 +50,7 @@ The demo SHALL provide one published owner account that can sign in without emai
 
 ### Requirement: Seeded household is deterministic
 
-Each successful reset SHALL create exactly one demo clan named `Fraser` with Claire, Jamie, Brianna, William, and Frances as members. Birthdays SHALL use October 20 for Claire, May 17 for Jamie, November 23 for Brianna, January 9 for William, and June 1 for Frances, with years chosen to keep the seeded family age-relative.
+Each successful reset SHALL create exactly one demo clan named `Fraser` and set the Admin → Basic Settings "Clan name" field to `Fraser`. Members SHALL be listed by first name only: Claire, Jamie, Brianna, William, and Frances. Birthdays SHALL use October 20 for Claire, May 17 for Jamie, November 23 for Brianna, January 9 for William, and June 1 for Frances, with years chosen to keep the seeded family age-relative.
 
 #### Scenario: Reset completes
 
@@ -61,6 +61,11 @@ Each successful reset SHALL create exactly one demo clan named `Fraser` with Cla
 
 - **WHEN** the reset runs twice without intervening visitor changes
 - **THEN** the second reset leaves the same household baseline as the first
+
+#### Scenario: Basic Settings clan name is present
+
+- **WHEN** an admin opens Basic Settings after a reset
+- **THEN** the "Clan name" field contains `Fraser`
 
 ### Requirement: Seeded chores are age-appropriate
 
@@ -75,6 +80,15 @@ Each successful reset SHALL create household chores assigned across the five fam
 
 - **WHEN** a visitor opens chores assigned to Frances or William
 - **THEN** chores needing adult approval are marked for review
+
+### Requirement: Each member has a mix of tasks due today
+
+Each successful reset SHALL create two non-recurring tasks due today for each of the five members, with one completed and one outstanding per member.
+
+#### Scenario: Today's task mix is visible
+
+- **WHEN** a visitor opens the task list after a reset
+- **THEN** every member has one completed and one outstanding task due today
 
 ### Requirement: Seeded shopping lists cover multiple stores
 

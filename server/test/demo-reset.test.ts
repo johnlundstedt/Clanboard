@@ -93,6 +93,7 @@ describe("demo reset SQL", () => {
     expect(await count("SELECT COUNT(*) AS c FROM role_modules WHERE clan_id = 1")).toBe(12);
     expect(await count("SELECT COUNT(*) AS c FROM task_categories WHERE clan_id = 1")).toBe(3);
     expect(await scalar("SELECT value FROM settings WHERE clan_id = 1 AND key = 'system.onboarding_backfill_v1'")).toBe("1");
+    expect(await scalar("SELECT value FROM settings WHERE clan_id = 1 AND key = 'family_name'")).toBe("Fraser");
     expect(await scalar("SELECT billing_plan FROM billing_identities WHERE clan_id = 1")).toBe("active");
   });
 
@@ -100,11 +101,11 @@ describe("demo reset SQL", () => {
     await reset();
     expect(await count("SELECT COUNT(*) AS c FROM users WHERE clan_id = 1")).toBe(5);
     expect((await rows("SELECT name FROM users ORDER BY id")).map((row) => row.name)).toEqual([
-      "Claire Fraser",
-      "Jamie Fraser",
-      "Brianna Fraser",
-      "William Fraser",
-      "Frances Fraser",
+      "Claire",
+      "Jamie",
+      "Brianna",
+      "William",
+      "Frances",
     ]);
     expect(await scalar("SELECT email FROM users WHERE id = 1")).toBe("demo@clanboard.app");
     expect(await scalar("SELECT is_admin FROM users WHERE id = 1")).toBe(1);
@@ -125,16 +126,24 @@ describe("demo reset SQL", () => {
   it("seeds age-appropriate chores with history and adult review", async () => {
     await reset();
     const monday = mondayOf();
-    expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE clan_id = 1")).toBe(14);
-    expect(await count("SELECT COUNT(*) AS c FROM task_assignees WHERE clan_id = 1")).toBe(17);
+    expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE clan_id = 1")).toBe(24);
+    expect(await count("SELECT COUNT(*) AS c FROM task_assignees WHERE clan_id = 1")).toBe(27);
     for (const userId of [1, 2, 3, 4, 5]) {
       expect(await count(`SELECT COUNT(*) AS c FROM task_assignees WHERE user_id = ${userId}`)).toBeGreaterThan(0);
     }
     expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE requires_adult_review = 1 AND id IN (SELECT task_id FROM task_assignees WHERE user_id IN (4, 5))")).toBeGreaterThan(0);
     expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE requires_adult_review = 1 AND id IN (SELECT task_id FROM task_assignees WHERE user_id IN (1, 2, 3))")).toBe(0);
-    expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE substr(due_at, 1, 10) BETWEEN '" + monday + "' AND '" + addDays(monday, 6) + "'")).toBe(14);
+    expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE substr(due_at, 1, 10) BETWEEN '" + monday + "' AND '" + addDays(monday, 6) + "'")).toBe(24);
     expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE recurrence_type IS NOT NULL")).toBe(14);
     expect(await count("SELECT COUNT(*) AS c FROM task_occurrences WHERE clan_id = 1 AND completed_at IS NOT NULL")).toBe(4);
+    expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE recurrence_type IS NULL AND substr(due_at, 1, 10) = date('now')")).toBe(10);
+    expect(await count("SELECT COUNT(*) AS c FROM tasks WHERE recurrence_type IS NULL AND substr(due_at, 1, 10) = date('now') AND completed_at IS NOT NULL")).toBe(5);
+    for (const userId of [1, 2, 3, 4, 5]) {
+      const dueToday = `FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id AND ta.clan_id = t.clan_id WHERE t.clan_id = 1 AND ta.user_id = ${userId} AND t.recurrence_type IS NULL AND substr(t.due_at, 1, 10) = date('now')`;
+      expect(await count(`SELECT COUNT(*) AS c ${dueToday}`)).toBe(2);
+      expect(await count(`SELECT COUNT(*) AS c ${dueToday} AND t.completed_at IS NOT NULL`)).toBe(1);
+      expect(await count(`SELECT COUNT(*) AS c ${dueToday} AND t.completed_at IS NULL`)).toBe(1);
+    }
   });
 
   it("seeds separate store shopping lists", async () => {
@@ -150,6 +159,7 @@ describe("demo reset SQL", () => {
     }
     expect(await count("SELECT COUNT(*) AS c FROM list_items WHERE text = 'Ground turkey'")).toBe(1);
     expect(await count("SELECT COUNT(*) AS c FROM list_items WHERE text = 'Bandages'")).toBe(1);
+    expect(await count("SELECT COUNT(*) AS c FROM list_items WHERE added_by LIKE '% Fraser'")).toBe(0);
     expect(await count("SELECT COUNT(*) AS c FROM list_items WHERE checked = 1")).toBeGreaterThan(0);
     expect(await count("SELECT COUNT(*) AS c FROM list_items WHERE checked = 0")).toBeGreaterThan(0);
   });

@@ -61,14 +61,16 @@ INSERT INTO role_modules (clan_id, role_id, name, enabled, caps) VALUES
   (1, 3, 'lists', 1, '{"create_lists":false,"delete_lists":false,"add_items":true,"remove_items":false,"complete_items":true}'),
   (1, 3, 'calendar', 1, '{}');
 
-INSERT INTO settings (clan_id, key, value) VALUES (1, 'system.onboarding_backfill_v1', '1');
+INSERT INTO settings (clan_id, key, value) VALUES
+  (1, 'system.onboarding_backfill_v1', '1'),
+  (1, 'family_name', 'Fraser');
 
 INSERT INTO users (id, clan_id, name, birthday, gender, role_id, nav_scope, theme, is_admin, is_kiosk, system_account, password_hash, email, login_enabled, failed_attempts, locked, must_change_password, created_at) VALUES
-  (1, 1, 'Claire Fraser', CASE WHEN date('now', '-35 years') < strftime('%Y', date('now', '-35 years')) || '-10-20' THEN CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) END || '-10-20', 'female', 1, 'all', 'system', 1, 0, 0, '$2b$10$sPsEn8rorleo0FnK9vk9K.B/sKjgOTtlSTUJhmWashetyJPXKfBwS', 'demo@clanboard.app', 1, 0, 0, 0, datetime('now')),
-  (2, 1, 'Jamie Fraser', CASE WHEN date('now', '-37 years') < strftime('%Y', date('now', '-37 years')) || '-05-17' THEN CAST(strftime('%Y', date('now', '-37 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-37 years')) AS INTEGER) END || '-05-17', 'male', 1, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
-  (3, 1, 'Brianna Fraser', CASE WHEN date('now', '-12 years') < strftime('%Y', date('now', '-12 years')) || '-11-23' THEN CAST(strftime('%Y', date('now', '-12 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-12 years')) AS INTEGER) END || '-11-23', 'female', 2, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
-  (4, 1, 'William Fraser', CASE WHEN date('now', '-9 years') < strftime('%Y', date('now', '-9 years')) || '-01-09' THEN CAST(strftime('%Y', date('now', '-9 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-9 years')) AS INTEGER) END || '-01-09', 'male', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
-  (5, 1, 'Frances Fraser', CASE WHEN date('now', '-6 years') < strftime('%Y', date('now', '-6 years')) || '-06-01' THEN CAST(strftime('%Y', date('now', '-6 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-6 years')) AS INTEGER) END || '-06-01', 'female', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now'));
+  (1, 1, 'Claire', CASE WHEN date('now', '-35 years') < strftime('%Y', date('now', '-35 years')) || '-10-20' THEN CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) END || '-10-20', 'female', 1, 'all', 'system', 1, 0, 0, '$2b$10$sPsEn8rorleo0FnK9vk9K.B/sKjgOTtlSTUJhmWashetyJPXKfBwS', 'demo@clanboard.app', 1, 0, 0, 0, datetime('now')),
+  (2, 1, 'Jamie', CASE WHEN date('now', '-37 years') < strftime('%Y', date('now', '-37 years')) || '-05-17' THEN CAST(strftime('%Y', date('now', '-37 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-37 years')) AS INTEGER) END || '-05-17', 'male', 1, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
+  (3, 1, 'Brianna', CASE WHEN date('now', '-12 years') < strftime('%Y', date('now', '-12 years')) || '-11-23' THEN CAST(strftime('%Y', date('now', '-12 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-12 years')) AS INTEGER) END || '-11-23', 'female', 2, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
+  (4, 1, 'William', CASE WHEN date('now', '-9 years') < strftime('%Y', date('now', '-9 years')) || '-01-09' THEN CAST(strftime('%Y', date('now', '-9 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-9 years')) AS INTEGER) END || '-01-09', 'male', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
+  (5, 1, 'Frances', CASE WHEN date('now', '-6 years') < strftime('%Y', date('now', '-6 years')) || '-06-01' THEN CAST(strftime('%Y', date('now', '-6 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-6 years')) AS INTEGER) END || '-06-01', 'female', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now'));
 
 INSERT INTO task_categories (id, clan_id, name, color, is_default, created_at) VALUES
   (1, 1, 'Chores', '#4f46e5', 1, datetime('now')),
@@ -89,7 +91,19 @@ INSERT INTO tasks (id, clan_id, name, description, category_id, due_at, requires
   (11, 1, 'Practice piano', 'Twenty minutes of scales and one new song.', 2, date('now', 'weekday 0', '-5 days'), 1, 'weekly', 1, 'week', NULL, date('now', 'weekday 0', '-6 days'), '16:30', 'music', datetime('now')),
   (12, 1, 'Read for twenty minutes', 'Choose a book from the school reading list.', 2, date('now', 'weekday 0', '-6 days'), 1, 'daily', 1, 'day', NULL, date('now', 'weekday 0', '-6 days'), '20:00', 'book', datetime('now')),
   (13, 1, 'Water the houseplants', 'Check the soil and water only the dry pots.', 3, date('now', 'weekday 0', '-2 days'), 1, 'weekly', 1, 'week', NULL, date('now', 'weekday 0', '-6 days'), '18:30', 'leaf', datetime('now')),
-  (14, 1, 'Put away the laundry', 'Fold and deliver everyone''s clean clothes.', 1, date('now', 'weekday 0'), 0, 'weekly', 1, 'week', NULL, date('now', 'weekday 0', '-6 days'), '15:00', 'shirt', datetime('now'));
+  (14, 1, 'Put away the laundry', 'Fold and deliver everyone''s clean clothes.', 1, date('now', 'weekday 0'), 0, 'weekly', 1, 'week', NULL, date('now', 'weekday 0', '-6 days'), '15:00', 'shirt', datetime('now')),
+  (15, 1, 'Sort the mail', 'Recycle envelopes and put letters on the counter.', 1, date('now'), 0, NULL, 1, NULL, NULL, NULL, '17:30', 'home', datetime('now')),
+  (16, 1, 'Plan tomorrow''s dinner', 'Choose a balanced meal and add anything needed to the list.', 1, date('now'), 0, NULL, 1, NULL, NULL, NULL, '18:30', 'chef', datetime('now')),
+  (17, 1, 'Take the dog for a walk', 'Walk around the block and bring the leash back inside.', 3, date('now'), 0, NULL, 1, NULL, NULL, NULL, '16:00', 'paw', datetime('now')),
+  (18, 1, 'Check the tire pressure', 'Check all four tires and top them up if needed.', 3, date('now'), 0, NULL, 1, NULL, NULL, NULL, '16:30', 'home', datetime('now')),
+  (19, 1, 'Practice spelling words', 'Review the list twice and write each word once.', 2, date('now'), 0, NULL, 1, NULL, NULL, NULL, '16:15', 'book', datetime('now')),
+  (20, 1, 'Feed the cat', 'Fill the bowl and refresh the water.', 3, date('now'), 0, NULL, 1, NULL, NULL, NULL, '17:00', 'paw', datetime('now')),
+  (21, 1, 'Put away your shoes', 'Line up shoes by the front door.', 1, date('now'), 0, NULL, 1, NULL, NULL, NULL, '17:15', 'home', datetime('now')),
+  (22, 1, 'Water the garden', 'Water the raised beds until the soil is damp.', 3, date('now'), 0, NULL, 1, NULL, NULL, NULL, '18:00', 'leaf', datetime('now')),
+  (23, 1, 'Pick up your toys', 'Return blocks and books to their bins.', 1, date('now'), 0, NULL, 1, NULL, NULL, NULL, '17:45', 'toys', datetime('now')),
+  (24, 1, 'Brush your teeth', 'Brush for two minutes before bed.', 1, date('now'), 0, NULL, 1, NULL, NULL, NULL, '20:00', 'home', datetime('now'));
+
+UPDATE tasks SET completed_at = datetime('now') WHERE clan_id = 1 AND id IN (15, 17, 19, 21, 23);
 
 INSERT INTO task_assignees (clan_id, task_id, user_id) VALUES
   (1, 1, 1),
@@ -108,7 +122,17 @@ INSERT INTO task_assignees (clan_id, task_id, user_id) VALUES
   (1, 11, 4),
   (1, 12, 5),
   (1, 13, 4),
-  (1, 14, 1);
+  (1, 14, 1),
+  (1, 15, 1),
+  (1, 16, 1),
+  (1, 17, 2),
+  (1, 18, 2),
+  (1, 19, 3),
+  (1, 20, 3),
+  (1, 21, 4),
+  (1, 22, 4),
+  (1, 23, 5),
+  (1, 24, 5);
 
 INSERT INTO task_occurrences (id, clan_id, task_id, occurrence_date, completed_at, completed_by, reviewed_at, skipped_at) VALUES
   (1, 1, 1, date('now', '-1 day'), datetime('now', '-1 day'), 1, NULL, NULL),
@@ -123,28 +147,28 @@ INSERT INTO lists (id, clan_id, name, created_at) VALUES
   (4, 1, 'CVS', datetime('now'));
 
 INSERT INTO list_items (id, clan_id, list_id, text, checked, checked_at, deleted_at, added_by, created_at) VALUES
-  (1, 1, 1, 'Whole milk', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (2, 1, 1, 'Eggs', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (3, 1, 1, 'Bananas', 1, datetime('now'), NULL, 'Jamie Fraser', datetime('now')),
-  (4, 1, 1, 'Whole wheat bread', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (5, 1, 1, 'Paper towels', 0, NULL, NULL, 'Jamie Fraser', datetime('now')),
-  (6, 1, 1, 'Dish soap', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (7, 1, 2, 'Rotisserie chicken', 0, NULL, NULL, 'Jamie Fraser', datetime('now')),
-  (8, 1, 2, 'Greek yogurt', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (9, 1, 2, 'Blueberries', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (10, 1, 2, 'Olive oil', 1, datetime('now'), NULL, 'Jamie Fraser', datetime('now')),
-  (11, 1, 2, 'Toilet paper', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (12, 1, 2, 'Ground turkey', 0, NULL, NULL, 'Jamie Fraser', datetime('now')),
-  (13, 1, 3, 'Laundry detergent', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (14, 1, 3, 'Toothpaste', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (15, 1, 3, 'Shampoo', 0, NULL, NULL, 'Jamie Fraser', datetime('now')),
-  (16, 1, 3, 'Sponges', 1, datetime('now'), NULL, 'Brianna Fraser', datetime('now')),
-  (17, 1, 3, 'Snack bags', 0, NULL, NULL, 'Brianna Fraser', datetime('now')),
-  (18, 1, 4, 'Multivitamins', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (19, 1, 4, 'Bandages', 0, NULL, NULL, 'Claire Fraser', datetime('now')),
-  (20, 1, 4, 'Allergy medicine', 0, NULL, NULL, 'Jamie Fraser', datetime('now')),
-  (21, 1, 4, 'Facial tissues', 1, datetime('now'), NULL, 'Jamie Fraser', datetime('now')),
-  (22, 1, 4, 'Hand soap', 0, NULL, NULL, 'Claire Fraser', datetime('now'));
+  (1, 1, 1, 'Whole milk', 0, NULL, NULL, 'Claire', datetime('now')),
+  (2, 1, 1, 'Eggs', 0, NULL, NULL, 'Claire', datetime('now')),
+  (3, 1, 1, 'Bananas', 1, datetime('now'), NULL, 'Jamie', datetime('now')),
+  (4, 1, 1, 'Whole wheat bread', 0, NULL, NULL, 'Claire', datetime('now')),
+  (5, 1, 1, 'Paper towels', 0, NULL, NULL, 'Jamie', datetime('now')),
+  (6, 1, 1, 'Dish soap', 0, NULL, NULL, 'Claire', datetime('now')),
+  (7, 1, 2, 'Rotisserie chicken', 0, NULL, NULL, 'Jamie', datetime('now')),
+  (8, 1, 2, 'Greek yogurt', 0, NULL, NULL, 'Claire', datetime('now')),
+  (9, 1, 2, 'Blueberries', 0, NULL, NULL, 'Claire', datetime('now')),
+  (10, 1, 2, 'Olive oil', 1, datetime('now'), NULL, 'Jamie', datetime('now')),
+  (11, 1, 2, 'Toilet paper', 0, NULL, NULL, 'Claire', datetime('now')),
+  (12, 1, 2, 'Ground turkey', 0, NULL, NULL, 'Jamie', datetime('now')),
+  (13, 1, 3, 'Laundry detergent', 0, NULL, NULL, 'Claire', datetime('now')),
+  (14, 1, 3, 'Toothpaste', 0, NULL, NULL, 'Claire', datetime('now')),
+  (15, 1, 3, 'Shampoo', 0, NULL, NULL, 'Jamie', datetime('now')),
+  (16, 1, 3, 'Sponges', 1, datetime('now'), NULL, 'Brianna', datetime('now')),
+  (17, 1, 3, 'Snack bags', 0, NULL, NULL, 'Brianna', datetime('now')),
+  (18, 1, 4, 'Multivitamins', 0, NULL, NULL, 'Claire', datetime('now')),
+  (19, 1, 4, 'Bandages', 0, NULL, NULL, 'Claire', datetime('now')),
+  (20, 1, 4, 'Allergy medicine', 0, NULL, NULL, 'Jamie', datetime('now')),
+  (21, 1, 4, 'Facial tissues', 1, datetime('now'), NULL, 'Jamie', datetime('now')),
+  (22, 1, 4, 'Hand soap', 0, NULL, NULL, 'Claire', datetime('now'));
 
 INSERT INTO meal_plan (id, clan_id, date, meal_slot, text, created_at) VALUES
   (1, 1, date('now', 'weekday 0', '-6 days'), 'breakfast', 'Oatmeal with blueberries and walnuts', datetime('now')),
