@@ -22,7 +22,7 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 # "/" goes through the Worker so signed-out visitors get the marketing
 # homepage (client/public/home.html) instead of the app shell.
-run_worker_first = ["/", "/c/*"]
+run_worker_first = ["/", "/c/*", "/api/*", "/uploads/*"]
 
 [[d1_databases]]
 binding = "CLANBOARD"
@@ -50,7 +50,7 @@ SITE_URL = "https://clanboard.app"
 [[env.demo.d1_databases]]
 binding = "CLANBOARD"
 database_name = "clanboard-demo"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "242ba960-6347-4281-8337-baa56598fb9e"
 
 [[env.demo.r2_buckets]]
 binding = "UPLOADS"
