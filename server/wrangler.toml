@@ -46,3 +46,25 @@ crons = ["*/15 * * * *"]
 
 [vars]
 SITE_URL = "https://clanboard.app"
+
+[[env.demo.d1_databases]]
+binding = "CLANBOARD"
+database_name = "clanboard-demo"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[env.demo.r2_buckets]]
+binding = "UPLOADS"
+bucket_name = "clanboard-demo-uploads"
+
+[[env.demo.routes]]
+pattern = "demo.clanboard.app"
+custom_domain = true
+
+[env.demo.triggers]
+crons = ["*/15 * * * *", "0 */6 * * *"]
+
+[env.demo.vars]
+SITE_URL = "https://demo.clanboard.app"
+DEMO_MODE = "true"
+DEMO_RESET_ENABLED = "true"
+DEMO_RESET_CRON = "0 */6 * * *"

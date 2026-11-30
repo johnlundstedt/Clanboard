@@ -22,6 +22,33 @@ describe("config", () => {
     );
   });
 
+  it("defaults demo reset configuration to disabled", () => {
+    const config = loadConfig({});
+    expect(config.demoMode).toBe(false);
+    expect(config.demoResetEnabled).toBe(false);
+    expect(config.demoResetCron).toBeUndefined();
+  });
+
+  it("loads demo reset configuration", () => {
+    const config = loadConfig({
+      DEMO_MODE: "true",
+      DEMO_RESET_ENABLED: "1",
+      DEMO_RESET_CRON: "  0  */6  * * *  ",
+    });
+    expect(config.demoMode).toBe(true);
+    expect(config.demoResetEnabled).toBe(true);
+    expect(config.demoResetCron).toBe("0 */6 * * *");
+  });
+
+  it("rejects malformed demo reset cron expressions", () => {
+    expect(() => loadConfig({ DEMO_RESET_CRON: "every six hours" })).toThrowError(
+      /DEMO_RESET_CRON must be a standard five-field cron expression/
+    );
+    expect(() => loadConfig({ DEMO_RESET_CRON: "0 */6 * *" })).toThrowError(
+      /DEMO_RESET_CRON must be a standard five-field cron expression/
+    );
+  });
+
   it("rejects social callbacks outside SITE_URL", () => {
     expect(() =>
       loadConfig({

@@ -245,6 +245,50 @@ for example `https://test.clanboard.app`.
 On first boot against an empty D1, the worker creates the initial admin with the
 `ADMIN_EMAIL` login username and the `ADMIN_PASSWORD` secret.
 
+### Public demo environment
+
+The public demo is a separate Wrangler environment named `demo` at
+`https://demo.clanboard.app`. It uses its own D1 database, R2 bucket, secrets,
+and `SITE_URL = "https://demo.clanboard.app"`; it never shares application data
+with the production Worker. Sign in with `demo@clanboard.app` / `Demo1234!` for
+owner access to the seeded `Fraser` clan: Claire, Jamie, Brianna, William, and
+Frances. Visitors may change data until the next reset.
+
+The demo keeps the normal `*/15 * * * *` module-job cron and adds
+`0 */6 * * *` for resets. `DEMO_MODE`, `DEMO_RESET_ENABLED`, and
+`DEMO_RESET_CRON` are declared in `[env.demo.vars]` with the exact value
+`DEMO_RESET_CRON = "0 */6 * * *"`. Production declares none of these vars and
+has no six-hour cron, so production data is never reset.
+
+Deployment prerequisites: create a dedicated D1 database and R2 bucket, replace
+the placeholder `database_id` in `[[env.demo.d1_databases]]`, attach the
+`demo.clanboard.app` custom domain, and set environment secrets with commands
+such as `npx wrangler secret put SESSION_SECRET --env demo`. Optional social,
+billing, and email integrations are out of scope for the demo; the shared owner
+account is seeded by SQL. Deploy the generated SQL and Worker from `server/`:
+
+```bash
+npm run db:gen-demo-reset
+npx wrangler deploy --env demo
+```
+
+`server/sql/demo-reset.sql` is the single source of truth. D1 applies the
+generated statements as a batch, and the local SQLite command wraps them in a
+transaction. To verify or recover a local database, run:
+
+```bash
+cd server
+npm run db:demo-reset
+DATA_DIR=/tmp/clanboard-demo npm run db:demo-reset
+```
+
+After editing the SQL source, regenerate `server/src/db/demo-reset-sql.ts` with
+`npm run db:gen-demo-reset`. If a scheduled reset fails, disable
+`DEMO_RESET_ENABLED` in `[env.demo.vars]` or remove `0 */6 * * *` from
+`[env.demo.triggers].crons`, redeploy, restore a known-good demo D1 backup, then
+re-enable the reset. Production requires no rollback because it has no demo
+bindings, flags, or reset cron.
+
 ## Before a tenant-schema upgrade
 
 The tenant migration is a maintenance-window operation. It is not safe to run

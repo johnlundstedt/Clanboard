@@ -160,13 +160,13 @@ function isD1SyncRace(error: unknown): boolean {
 
 async function withD1Retry<T>(operation: () => Promise<T>): Promise<T> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
     try {
       return await operation();
     } catch (error) {
       if (!isD1SyncRace(error)) throw error;
       lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
     }
   }
   throw lastError;

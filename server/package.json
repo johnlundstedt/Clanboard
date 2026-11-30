@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:gen-schema": "tsx scripts/gen-d1-schema.ts",
-    "db:migrate:sqlite": "tsx src/db/migrate-sqlite.ts"
+    "db:gen-demo-reset": "tsx scripts/gen-demo-reset-sql.ts",
+    "db:migrate:sqlite": "tsx src/db/migrate-sqlite.ts",
+    "db:demo-reset": "tsx src/db/reset-demo-sqlite.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",

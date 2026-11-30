@@ -32,6 +32,9 @@ export interface AppConfig {
     secret: string;
   };
   siteUrl?: string;
+  demoMode: boolean;
+  demoResetEnabled: boolean;
+  demoResetCron?: string;
   trialDays: number;
   inviteTtlHours: number;
   deletionGraceDays: number;
@@ -108,6 +111,28 @@ function optionalText(source: ConfigSource, name: string): string | undefined {
   return read(source, name);
 }
 
+function cronExpression(source: ConfigSource, name: string): string | undefined {
+  const raw = optionalText(source, name);
+  if (!raw) return undefined;
+  const fields = raw.split(/\s+/);
+  const validField = (field: string): boolean => {
+    const [base, step, ...extra] = field.split("/");
+    if (extra.length || (step !== undefined && !/^\d+$/.test(step))) return false;
+    if (step !== undefined && Number(step) === 0) return false;
+    if (base === "*") return true;
+    if (/^\d+$/.test(base)) return true;
+    if (/^\d+-\d+$/.test(base)) {
+      const [from, to] = base.split("-").map(Number);
+      return from <= to;
+    }
+    return /^\d+(?:,\d+)+$/.test(base);
+  };
+  if (fields.length !== 5 || !fields.every(validField)) {
+    throw new Error(`${name} must be a standard five-field cron expression`);
+  }
+  return fields.join(" ");
+}
+
 function boolean(source: ConfigSource, name: string, fallback: boolean): boolean {
   const raw = read(source, name);
   if (!raw) return fallback;
@@ -159,6 +184,9 @@ export function loadConfig(source: ConfigSource): AppConfig {
       secret: text(source, "SESSION_SECRET", "clanboard-dev-secret-change-me"),
     },
     siteUrl: optionalHttpUrl(source, "SITE_URL"),
+    demoMode: boolean(source, "DEMO_MODE", false),
+    demoResetEnabled: boolean(source, "DEMO_RESET_ENABLED", false),
+    demoResetCron: cronExpression(source, "DEMO_RESET_CRON"),
     trialDays: positiveInt(source, "TRIAL_DAYS", DEFAULTS.trialDays),
     inviteTtlHours: positiveInt(source, "INVITE_TTL_HOURS", DEFAULTS.inviteTtlHours),
     deletionGraceDays: nonNegativeInt(source, "DELETION_GRACE_DAYS", DEFAULTS.deletionGraceDays),

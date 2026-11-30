@@ -30,6 +30,7 @@ import {
   type MigratableDatabase,
 } from "./core/migrations.js";
 import { D1_SCHEMA } from "./db/d1-schema.js";
+import { applyDemoReset } from "./core/demo-reset.js";
 import { initStorage, storage } from "./web/storage.js";
 import { createR2Storage } from "./core/storage-r2.js";
 import { isPhotoKeyForClan } from "./core/storage.js";
@@ -73,6 +74,9 @@ export interface Env {
   ASSETS: Fetcher;
   SESSION_SECRET: string;
   SITE_URL?: string;
+  DEMO_MODE?: string;
+  DEMO_RESET_ENABLED?: string;
+  DEMO_RESET_CRON?: string;
   ADMIN_NAME?: string;
   ADMIN_PASSWORD?: string;
   ADMIN_EMAIL?: string;
@@ -385,13 +389,16 @@ export default {
   },
 
   // Cron-triggered background work. The container runs module jobs on in-proc
-  // timers; here they run on a schedule instead via runModuleJobs (this cron is
-  // 15-minutely, so the tasks list's 30-min materialize just runs more often,
-  // and the lists module's hourly auto-delete runs fine too). Calendar sync is
-  // one of those module jobs, so each clan's connections are synced once.
+  // timers; here they run on a schedule instead via runModuleJobs. The demo
+  // environment adds a six-hour cron that restores the seeded baseline; the
+  // frequent schedule continues module jobs, including calendar sync.
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    const config = initConfig(env);
+    const isDemoReset =
+      config.demoMode && config.demoResetEnabled && config.demoResetCron === controller.cron;
     await ensureApp(env);
-    await runModuleJobs();
+    if (isDemoReset) await applyDemoReset(env.CLANBOARD);
+    else await runModuleJobs();
     controller.noRetry();
   },
 };
