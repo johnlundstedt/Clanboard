@@ -74,7 +74,7 @@ it("signs in to the seeded Fraser dashboard with the published demo credentials"
 
   const dashboard = await api("/api/dashboard", cookie);
   expect(dashboard.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  expect(["breakfast", "lunch", "dinner"].every((slot) => dashboard.todayMeals[slot])).toBe(true);
+  expect(["breakfast", "lunch", "dinner", "snack"].every((slot) => dashboard.todayMeals[slot])).toBe(true);
 
   const tasks = await api("/api/tasks", cookie);
   expect(tasks).toHaveLength(14);
@@ -85,9 +85,9 @@ it("signs in to the seeded Fraser dashboard with the published demo credentials"
   expect(lists.every((list: any) => list.items.length > 0)).toBe(true);
 
   const week = await api(`/api/meal-plan/week?start=${mondayOf()}`, cookie);
-  expect(week.entries).toHaveLength(21);
+  expect(week.entries).toHaveLength(28);
   expect(new Set(week.entries.map((entry: any) => entry.date)).size).toBe(7);
-  for (const slot of ["breakfast", "lunch", "dinner"]) {
+  for (const slot of ["breakfast", "lunch", "dinner", "snack"]) {
     expect(week.entries.some((entry: any) => entry.meal_slot === slot)).toBe(true);
   }
 });

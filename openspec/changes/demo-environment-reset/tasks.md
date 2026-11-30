@@ -10,10 +10,10 @@
 
 - [x] 2.1 Create `server/sql/demo-reset.sql` with child-first deletes for all tenant, membership, task, list, meal plan, session, identity, invitation, audit, and settings data; verify SQLite executes every statement without foreign-key errors in `server/test/demo-reset.test.ts`.
 - [x] 2.2 Seed clan 1 as `Fraser` with active operational and non-expiring billing state, verified billing identity, onboarding completion, modules, roles, role capabilities, task categories, and settings markers; verify the reset test asserts a writable, fully-enabled tenant.
-- [x] 2.3 Seed the shared owner account with email `demo@clanboard.app`, matching bcrypt hash for `Demo1234!`, admin access, and the five family members Claire, Jamie, Brianna, William, and Frances with role assignments and age-relative birthdays; verify the reset test asserts names, owner login hash, and roles.
+- [x] 2.3 Seed the shared owner account with email `demo@clanboard.app`, matching bcrypt hash for `Demo1234!`, admin access, and the five family members Claire, Jamie, Brianna, William, and Frances with role assignments and age-relative birthdays on October 20, May 17, November 23, January 9, and June 1 respectively; verify the reset test asserts names, owner login hash, roles, and birthday month/day values.
 - [x] 2.4 Seed age-appropriate chores with current-week due dates, recurrence metadata, assignees, completion history, and adult-review flags; verify the reset test asserts every family member has chores and younger children have review-required chores.
 - [x] 2.5 Seed separate Walmart, Costco, Target, and CVS shopping lists with plausible checked and unchecked household items; verify the reset test asserts all four lists and representative items.
-- [x] 2.6 Seed a healthy seven-day meal plan with breakfast, lunch, and dinner slots relative to the reset week; verify the reset test asserts 21 rows and Monday-through-Sunday dates.
+- [x] 2.6 Seed a healthy seven-day meal plan with breakfast, lunch, dinner, and snack slots relative to the reset week; verify the reset test asserts 28 rows and Monday-through-Sunday dates.
 - [x] 2.7 Make the reset repeatable and verify, in `server/test/demo-reset.test.ts`, that visitor-like edits are removed and a second reset produces the same baseline.
 
 ## 3. Embedded SQL and scheduled execution

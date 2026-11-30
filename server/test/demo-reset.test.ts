@@ -113,6 +113,13 @@ describe("demo reset SQL", () => {
     expect(verifyPassword("Demo1234!", hash)).toBe(true);
     expect(await scalar("SELECT name FROM member_roles WHERE id = (SELECT role_id FROM users WHERE id = 3)")).toBe("Older Kids");
     expect(await scalar("SELECT name FROM member_roles WHERE id = (SELECT role_id FROM users WHERE id = 4)")).toBe("Younger Kids");
+    expect((await rows("SELECT substr(birthday, 6) AS month_day FROM users ORDER BY id")).map((row) => row.month_day)).toEqual([
+      "10-20",
+      "05-17",
+      "11-23",
+      "01-09",
+      "06-01",
+    ]);
   });
 
   it("seeds age-appropriate chores with history and adult review", async () => {
@@ -151,10 +158,10 @@ describe("demo reset SQL", () => {
     await reset();
     const monday = mondayOf();
     const dates = Array.from({ length: 7 }, (_, index) => addDays(monday, index));
-    expect(await count("SELECT COUNT(*) AS c FROM meal_plan WHERE clan_id = 1")).toBe(21);
+    expect(await count("SELECT COUNT(*) AS c FROM meal_plan WHERE clan_id = 1")).toBe(28);
     expect((await rows("SELECT DISTINCT date FROM meal_plan ORDER BY date")).map((row) => row.date)).toEqual(dates);
     for (const date of dates) {
-      for (const slot of ["breakfast", "lunch", "dinner"]) {
+      for (const slot of ["breakfast", "lunch", "dinner", "snack"]) {
         expect(await count(`SELECT COUNT(*) AS c FROM meal_plan WHERE date = '${date}' AND meal_slot = '${slot}' AND text IS NOT NULL`)).toBe(1);
       }
     }

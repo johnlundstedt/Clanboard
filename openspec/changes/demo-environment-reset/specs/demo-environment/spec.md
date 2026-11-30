@@ -50,7 +50,7 @@ The demo SHALL provide one published owner account that can sign in without emai
 
 ### Requirement: Seeded household is deterministic
 
-Each successful reset SHALL create exactly one demo clan named `Fraser` with Claire, Jamie, Brianna, William, and Frances as members.
+Each successful reset SHALL create exactly one demo clan named `Fraser` with Claire, Jamie, Brianna, William, and Frances as members. Birthdays SHALL use October 20 for Claire, May 17 for Jamie, November 23 for Brianna, January 9 for William, and June 1 for Frances, with years chosen to keep the seeded family age-relative.
 
 #### Scenario: Reset completes
 
@@ -92,12 +92,12 @@ Each successful reset SHALL create separate shopping lists for Walmart, Costco, 
 
 ### Requirement: Seeded meal plan covers the current week
 
-Each successful reset SHALL create a healthy seven-day meal plan with breakfast, lunch, and dinner entries relative to the week in which the reset runs.
+Each successful reset SHALL create a healthy seven-day meal plan with breakfast, lunch, dinner, and snack entries relative to the week in which the reset runs.
 
 #### Scenario: Weekly meal plan is present
 
 - **WHEN** a visitor opens the meal plan after a reset
-- **THEN** breakfast, lunch, and dinner are present for each day of the current week
+- **THEN** breakfast, lunch, dinner, and snack are present for each day of the current week
 
 #### Scenario: Meal plan rolls forward after reset
 

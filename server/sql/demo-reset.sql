@@ -64,11 +64,11 @@ INSERT INTO role_modules (clan_id, role_id, name, enabled, caps) VALUES
 INSERT INTO settings (clan_id, key, value) VALUES (1, 'system.onboarding_backfill_v1', '1');
 
 INSERT INTO users (id, clan_id, name, birthday, gender, role_id, nav_scope, theme, is_admin, is_kiosk, system_account, password_hash, email, login_enabled, failed_attempts, locked, must_change_password, created_at) VALUES
-  (1, 1, 'Claire Fraser', date('now', '-35 years'), 'female', 1, 'all', 'system', 1, 0, 0, '$2b$10$sPsEn8rorleo0FnK9vk9K.B/sKjgOTtlSTUJhmWashetyJPXKfBwS', 'demo@clanboard.app', 1, 0, 0, 0, datetime('now')),
-  (2, 1, 'Jamie Fraser', date('now', '-37 years'), 'male', 1, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
-  (3, 1, 'Brianna Fraser', date('now', '-12 years'), 'female', 2, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
-  (4, 1, 'William Fraser', date('now', '-9 years'), 'male', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
-  (5, 1, 'Frances Fraser', date('now', '-6 years'), 'female', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now'));
+  (1, 1, 'Claire Fraser', CASE WHEN date('now', '-35 years') < strftime('%Y', date('now', '-35 years')) || '-10-20' THEN CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) END || '-10-20', 'female', 1, 'all', 'system', 1, 0, 0, '$2b$10$sPsEn8rorleo0FnK9vk9K.B/sKjgOTtlSTUJhmWashetyJPXKfBwS', 'demo@clanboard.app', 1, 0, 0, 0, datetime('now')),
+  (2, 1, 'Jamie Fraser', CASE WHEN date('now', '-37 years') < strftime('%Y', date('now', '-37 years')) || '-05-17' THEN CAST(strftime('%Y', date('now', '-37 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-37 years')) AS INTEGER) END || '-05-17', 'male', 1, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
+  (3, 1, 'Brianna Fraser', CASE WHEN date('now', '-12 years') < strftime('%Y', date('now', '-12 years')) || '-11-23' THEN CAST(strftime('%Y', date('now', '-12 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-12 years')) AS INTEGER) END || '-11-23', 'female', 2, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
+  (4, 1, 'William Fraser', CASE WHEN date('now', '-9 years') < strftime('%Y', date('now', '-9 years')) || '-01-09' THEN CAST(strftime('%Y', date('now', '-9 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-9 years')) AS INTEGER) END || '-01-09', 'male', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now')),
+  (5, 1, 'Frances Fraser', CASE WHEN date('now', '-6 years') < strftime('%Y', date('now', '-6 years')) || '-06-01' THEN CAST(strftime('%Y', date('now', '-6 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-6 years')) AS INTEGER) END || '-06-01', 'female', 3, 'all', 'system', 0, 0, 0, NULL, NULL, 0, 0, 0, 0, datetime('now'));
 
 INSERT INTO task_categories (id, clan_id, name, color, is_default, created_at) VALUES
   (1, 1, 'Chores', '#4f46e5', 1, datetime('now')),
@@ -167,4 +167,11 @@ INSERT INTO meal_plan (id, clan_id, date, meal_slot, text, created_at) VALUES
   (18, 1, date('now', 'weekday 0', '-1 days'), 'dinner', 'Vegetable pizza with side salad', datetime('now')),
   (19, 1, date('now', 'weekday 0'), 'breakfast', 'Egg muffins with spinach and cheese', datetime('now')),
   (20, 1, date('now', 'weekday 0'), 'lunch', 'Chicken salad with whole-grain crackers', datetime('now')),
-  (21, 1, date('now', 'weekday 0'), 'dinner', 'Roast chicken with sweet potatoes and green beans', datetime('now'));
+  (21, 1, date('now', 'weekday 0'), 'dinner', 'Roast chicken with sweet potatoes and green beans', datetime('now')),
+  (22, 1, date('now', 'weekday 0', '-6 days'), 'snack', 'Apple slices with almond butter', datetime('now')),
+  (23, 1, date('now', 'weekday 0', '-5 days'), 'snack', 'Carrot sticks with hummus', datetime('now')),
+  (24, 1, date('now', 'weekday 0', '-4 days'), 'snack', 'Banana with peanut butter', datetime('now')),
+  (25, 1, date('now', 'weekday 0', '-3 days'), 'snack', 'Greek yogurt with berries', datetime('now')),
+  (26, 1, date('now', 'weekday 0', '-2 days'), 'snack', 'String cheese with whole-grain crackers', datetime('now')),
+  (27, 1, date('now', 'weekday 0', '-1 days'), 'snack', 'Trail mix with nuts and dried fruit', datetime('now')),
+  (28, 1, date('now', 'weekday 0'), 'snack', 'Cucumber slices with tzatziki', datetime('now'));
