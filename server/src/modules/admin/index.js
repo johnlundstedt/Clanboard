@@ -5,7 +5,6 @@ import { listModulesStatus } from "../registry.js";
 import { parsePhotoDataUrl, photoKey } from "../../core/storage.js";
 import { storage } from "../../web/storage.js";
 import { getDb, getScope, numParam, readJson, respond } from "../../web/helpers.js";
-import { getClanById, setClanName } from "../../core/clans.js";
 import * as core from "../../core/admin.js";
 import * as holidays from "../../core/holidays.js";
 import { exportClanDataForAdmin } from "../../core/clan-data.js";
@@ -25,23 +24,6 @@ async function migrate() {
 }
 
 const app = new Hono();
-
-// --- Clan identity -----------------------------------------------------------
-app.get("/clan", (c) =>
-  respond(c, async () => {
-    const clan = await getClanById(getDb(c), getScope(c).clanId);
-    if (!clan) throw Object.assign(new Error("Clan not found"), { status: 404 });
-    return { id: clan.id, name: clan.name };
-  })
-);
-
-app.patch("/clan", (c) =>
-  respond(c, async () => {
-    const body = await readJson(c);
-    await setClanName(getDb(c), getScope(c).clanId, body.name);
-    return { ok: true };
-  })
-);
 
 app.get("/export", (c) =>
   respond(c, () => {

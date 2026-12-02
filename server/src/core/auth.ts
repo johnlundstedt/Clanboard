@@ -355,7 +355,6 @@ export interface ClanStatusPayload {
 }
 
 export interface MePayload extends PublicUser {
-  family_name: string;
   speech_rate: number;
   clan_id: number;
   clan_name: string;
@@ -443,7 +442,6 @@ export async function getMePayload(
   );
   return {
     ...(publicUser(user) as PublicUser),
-    family_name: (await getSetting(db, "family_name", clanId)) || "Clanboard",
     speech_rate: normalizeSpeechRate(await getSetting(db, "speech_rate", clanId)),
     clan_id: clan?.id || clanId,
     clan_name: clan?.name || "Clanboard",

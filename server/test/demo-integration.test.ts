@@ -73,7 +73,10 @@ it("signs in to the seeded Fraser dashboard with the published demo credentials"
   const cookie = sessionCookie!;
 
   const settings = await api("/api/admin/settings", cookie);
-  expect(settings.family_name).toBe("Fraser");
+  expect(settings.clan_name).toBe("Fraser");
+  const me = await api("/api/auth/me", cookie);
+  expect(me.clan_name).toBe("Fraser");
+  expect(me).not.toHaveProperty("family_name");
 
   const dashboard = await api("/api/dashboard", cookie);
   expect(dashboard.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);

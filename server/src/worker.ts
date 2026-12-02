@@ -82,7 +82,6 @@ export interface Env {
   ADMIN_EMAIL?: string;
   RESEND_API_KEY?: string;
   GOOGLE_API_KEY?: string;
-  CLAN_NAME?: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PRICE_MONTHLY?: string;

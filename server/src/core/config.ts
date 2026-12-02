@@ -16,7 +16,6 @@ export interface SocialProviderConfig {
 export interface AppConfig {
   defaultClan: {
     adminEmail: string;
-    name: string;
   };
   stripe: {
     secretKey?: string;
@@ -64,7 +63,6 @@ export type ConfigSource = object;
 
 const DEFAULTS = {
   adminEmail: "admin@clanboard.local",
-  clanName: "My Clan",
   trialDays: 30,
   inviteTtlHours: 72,
   deletionGraceDays: 30,
@@ -165,7 +163,6 @@ export function loadConfig(source: ConfigSource): AppConfig {
   const config: AppConfig = {
     defaultClan: {
       adminEmail: text(source, "ADMIN_EMAIL", DEFAULTS.adminEmail).toLowerCase(),
-      name: text(source, "CLAN_NAME", DEFAULTS.clanName),
     },
     stripe: {
       secretKey: optionalText(source, "STRIPE_SECRET_KEY"),

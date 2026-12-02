@@ -477,19 +477,15 @@ export async function ensureTenantSchema(db: MigratableDatabase): Promise<void> 
   await migrateEmailIdentity(db);
 
   const config = getConfig();
+  // Placeholder name only for a brand-new install; the clan's displayed name
+  // is set by an admin in Basic Settings and is never overwritten at boot.
   await run(
     db,
     `INSERT OR IGNORE INTO \`clans\` (
        \`id\`, \`name\`, \`operational_status\`, \`billing_status\`,
        \`operational_status_changed_at\`, \`billing_status_changed_at\`, \`created_at\`, \`updated_at\`
      )
-     VALUES (1, ?, 'active', 'active', datetime('now'), datetime('now'), datetime('now'), datetime('now'))`,
-    config.defaultClan.name
-  );
-  await run(
-    db,
-    `UPDATE \`clans\` SET \`name\` = ?, \`updated_at\` = datetime('now') WHERE \`id\` = 1`,
-    config.defaultClan.name
+     VALUES (1, 'My Clan', 'active', 'active', datetime('now'), datetime('now'), datetime('now'), datetime('now'))`
   );
   await run(
     db,
@@ -538,4 +534,28 @@ export async function ensureTenantSchema(db: MigratableDatabase): Promise<void> 
     await run(db, `UPDATE \`${table}\` SET \`clan_id\` = 1 WHERE \`clan_id\` IS NULL`);
   }
   await migrateOnboardingState(db);
+  await migrateLegacyClanName(db);
+}
+
+// Admin -> Basic Settings used to store the clan name in a per-clan
+// `family_name` setting, separate from `clans.name`. Copy any non-empty value
+// into the clan row, then drop the setting so this never runs twice for the
+// same value and can never overwrite a later rename.
+async function migrateLegacyClanName(db: MigratableDatabase): Promise<void> {
+  await run(
+    db,
+    `UPDATE \`clans\`
+        SET \`name\` = substr(trim((
+              SELECT \`value\` FROM \`settings\`
+               WHERE \`settings\`.\`clan_id\` = \`clans\`.\`id\` AND \`settings\`.\`key\` = 'family_name'
+            )), 1, 80),
+            \`updated_at\` = datetime('now')
+      WHERE EXISTS (
+        SELECT 1 FROM \`settings\`
+         WHERE \`settings\`.\`clan_id\` = \`clans\`.\`id\`
+           AND \`settings\`.\`key\` = 'family_name'
+           AND trim(coalesce(\`settings\`.\`value\`, '')) <> ''
+      )`
+  );
+  await run(db, `DELETE FROM \`settings\` WHERE \`key\` = 'family_name'`);
 }

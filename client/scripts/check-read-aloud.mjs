@@ -90,7 +90,7 @@ assert(!dashboardSource.includes("Volume2"));
 assert(settingsSource.includes('const [speechRate, setSpeechRate] = useState("1");'));
 assert(settingsSource.includes("setSpeechRate(String(s.speech_rate ?? 1));"));
 assert(settingsSource.includes("const rate = normalizeSpeechRate(speechRate);"));
-assert(settingsSource.includes("await setAdminSettings({ family_name: familyName, speech_rate: rate });"));
+assert(settingsSource.includes("await setAdminSettings({ clan_name: clanName, speech_rate: rate });"));
 assert(settingsSource.includes('type="number"'));
 assert(settingsSource.includes('min="0.5"'));
 assert(settingsSource.includes('max="1.5"'));

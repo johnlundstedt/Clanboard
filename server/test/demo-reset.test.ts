@@ -93,7 +93,8 @@ describe("demo reset SQL", () => {
     expect(await count("SELECT COUNT(*) AS c FROM role_modules WHERE clan_id = 1")).toBe(12);
     expect(await count("SELECT COUNT(*) AS c FROM task_categories WHERE clan_id = 1")).toBe(3);
     expect(await scalar("SELECT value FROM settings WHERE clan_id = 1 AND key = 'system.onboarding_backfill_v1'")).toBe("1");
-    expect(await scalar("SELECT value FROM settings WHERE clan_id = 1 AND key = 'family_name'")).toBe("Fraser");
+    expect(await scalar("SELECT name FROM clans WHERE id = 1")).toBe("Fraser");
+    expect(await count("SELECT COUNT(*) AS c FROM settings WHERE key = 'family_name'")).toBe(0);
     expect(await scalar("SELECT billing_plan FROM billing_identities WHERE clan_id = 1")).toBe("active");
   });
 

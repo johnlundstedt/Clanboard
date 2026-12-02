@@ -118,23 +118,34 @@ for (const backend of backends) {
     describe("settings", () => {
       it("defaults flags to enabled and units to metric", async () => {
         const settings = await admin.getAdminSettings(db.db);
-        expect(settings.family_name).toBeNull();
+        expect(settings.clan_name).toBe("My Clan");
         expect(settings.weather_units).toBe("metric");
         expect(settings.tasks_enable_categories).toBe(true);
         expect(settings.holiday_lookahead_days).toBe(45);
         expect(settings.speech_rate).toBe(1);
       });
 
+      it("rejects a blank clan name and keeps the previous one", async () => {
+        await admin.updateAdminSettings(db.db, { clan_name: "Fraser" });
+        await expect(admin.updateAdminSettings(db.db, { clan_name: "   " })).rejects.toThrow(/Clan name is required/);
+        expect((await admin.getAdminSettings(db.db)).clan_name).toBe("Fraser");
+      });
+
+      it("caps the clan name at 80 characters", async () => {
+        await admin.updateAdminSettings(db.db, { clan_name: "x".repeat(100) });
+        expect((await admin.getAdminSettings(db.db)).clan_name).toBe("x".repeat(80));
+      });
+
       it("round-trips household settings and flag toggles", async () => {
         await admin.updateAdminSettings(db.db, {
-          family_name: "Lundstedt",
+          clan_name: "  Lundstedt  ",
           latitude: "47.6",
           longitude: "-122.3",
           weather_units: "imperial",
           tasks_enable_categories: false,
         });
         let settings = await admin.getAdminSettings(db.db);
-        expect(settings.family_name).toBe("Lundstedt");
+        expect(settings.clan_name).toBe("Lundstedt");
         expect(settings.latitude).toBe("47.6");
         expect(settings.weather_units).toBe("imperial");
         expect(settings.tasks_enable_categories).toBe(false);

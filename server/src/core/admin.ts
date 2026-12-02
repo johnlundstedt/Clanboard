@@ -24,6 +24,7 @@ import { DEFAULT_HOLIDAY_LOOKAHEAD_DAYS } from "./holidays.js";
 import { assertContentAllowed } from "./moderation.js";
 import { clampSpeechRate, normalizeSpeechRate } from "./speech.js";
 import { assertAnotherAdminRemains, getClanOwner, syncClanOwnerEmail } from "./ownership.js";
+import { getClanById, setClanName } from "./clans.js";
 
 export { getRole, listRoleGrants, roleWithGrants } from "./members.js";
 
@@ -219,7 +220,7 @@ function normalizeModules(modulesBody: unknown) {
 
 // --- Household settings ------------------------------------------------------
 export interface AdminSettings {
-  family_name: string | null;
+  clan_name: string | null;
   latitude: string | null;
   longitude: string | null;
   weather_location: string | null;
@@ -237,7 +238,7 @@ export interface AdminSettings {
 export async function getAdminSettings(db: DbClient, clanId = 1): Promise<AdminSettings> {
   const site = await siteUrlInfo(db, clanId);
   return {
-    family_name: await getSetting(db, "family_name", clanId),
+    clan_name: (await getClanById(db, clanId))?.name ?? null,
     latitude: await getSetting(db, "latitude", clanId),
     longitude: await getSetting(db, "longitude", clanId),
     weather_location: await getSetting(db, "weather_location", clanId),
@@ -266,12 +267,10 @@ export async function updateAdminSettings(
   body: Partial<AdminSettings> & Record<string, unknown>,
   clanId = 1
 ) {
-  const { family_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url, holiday_lookahead_days, speech_rate } = body;
-  if (family_name !== undefined) {
-    const value = String(family_name);
-    await assertContentAllowed(db, clanId, value, "family_name");
-    await setSetting(db, "family_name", value, clanId);
-  }
+  const { clan_name, latitude, longitude, weather_location, weather_units, tasks_enable_categories, lists_autodelete_enabled, lists_autodelete_minutes, site_url, holiday_lookahead_days, speech_rate } = body;
+  // The clan name lives on the clans row (shared with signup, the header and
+  // the operator portal); setClanName trims, caps, requires and moderates it.
+  if (clan_name !== undefined) await setClanName(db, clanId, clan_name);
   if (latitude !== undefined) await setSetting(db, "latitude", latitude === "" || latitude == null ? null : String(latitude), clanId);
   if (longitude !== undefined) await setSetting(db, "longitude", longitude === "" || longitude == null ? null : String(longitude), clanId);
   if (weather_location !== undefined) await setSetting(db, "weather_location", String(weather_location), clanId);

@@ -227,10 +227,10 @@ describe.each([
 
     expect(await db.db.select().from(users).where(eq(users.id, rowOne.id)).get()).toBeTruthy();
 
-    await updateAdminSettings(db.db, { family_name: "One" }, 1);
-    await updateAdminSettings(db.db, { family_name: "Two" }, 2);
-    expect((await getAdminSettings(db.db, 1)).family_name).toBe("One");
-    expect((await getAdminSettings(db.db, 2)).family_name).toBe("Two");
+    await updateAdminSettings(db.db, { clan_name: "One" }, 1);
+    await updateAdminSettings(db.db, { clan_name: "Two" }, 2);
+    expect((await getAdminSettings(db.db, 1)).clan_name).toBe("One");
+    expect((await getAdminSettings(db.db, 2)).clan_name).toBe("Two");
 
     const holidayOne = await createHoliday(db.db, { name: "Shared Day", date: "2026-12-25" }, 1);
     const holidayTwo = await createHoliday(db.db, { name: "Shared Day", date: "2026-12-25" }, 2);

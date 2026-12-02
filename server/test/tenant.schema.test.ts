@@ -63,8 +63,8 @@ for (const backend of backends) {
       await db.db
         .insert(s.settings)
         .values([
-          { clanId: 1, key: "family_name", value: "First" },
-          { clanId: 2, key: "family_name", value: "Second" },
+          { clanId: 1, key: "weather_units", value: "metric" },
+          { clanId: 2, key: "weather_units", value: "imperial" },
         ])
         .run();
       await db.db
@@ -112,7 +112,7 @@ for (const backend of backends) {
         ])
         .run();
 
-      const settings = await db.db.select().from(s.settings).where(eq(s.settings.key, "family_name")).all();
+      const settings = await db.db.select().from(s.settings).where(eq(s.settings.key, "weather_units")).all();
       const roles = await db.db.select().from(s.membersRoles).where(eq(s.membersRoles.name, "Parent")).all();
       const meals = await db.db.select().from(s.mealPlan).where(eq(s.mealPlan.date, "2026-11-26")).all();
       const cached = await db.db.select().from(s.calendarCache).where(eq(s.calendarCache.eventId, "event-1")).all();
@@ -133,7 +133,7 @@ for (const backend of backends) {
         .run();
       await db.db
         .insert(s.settings)
-        .values({ clanId: 2, key: "family_name", value: "Second" })
+        .values({ clanId: 2, key: "weather_units", value: "imperial" })
         .run();
 
       const foreignUsers = await db.db
@@ -250,6 +250,39 @@ for (const backend of backends) {
       expect(after).toEqual(before);
       expect(pricing).toHaveLength(1);
       expect(Number(pricing[0].trial_days)).toBe(30);
+    });
+
+    it("does not rename the default clan when boot migrations rerun", async () => {
+      await db.db.update(s.clans).set({ name: "Fraser Clan" }).where(eq(s.clans.id, 1)).run();
+      await ensureTenantSchema(db.raw);
+      await ensureTenantSchema(db.raw);
+      const [clan] = await db.queryAll("SELECT name FROM clans WHERE id = 1");
+      expect(clan.name).toBe("Fraser Clan");
+    });
+
+    it("migrates legacy Basic Settings clan names into clans.name once", async () => {
+      await db.db.insert(s.clans).values([{ id: 2, name: "The Smiths" }, { id: 3, name: "Keep Me" }]).run();
+      await db.db.update(s.clans).set({ name: "My Clan" }).where(eq(s.clans.id, 1)).run();
+      await db.db
+        .insert(s.settings)
+        .values([
+          { clanId: 1, key: "family_name", value: "  Fraser  " },
+          { clanId: 2, key: "family_name", value: "   " },
+          { clanId: 3, key: "weather_units", value: "metric" },
+        ])
+        .run();
+
+      await ensureTenantSchema(db.raw);
+
+      const names = await db.queryAll("SELECT id, name FROM clans WHERE id IN (1, 2, 3) ORDER BY id");
+      expect(names.map((row) => row.name)).toEqual(["Fraser", "The Smiths", "Keep Me"]);
+      const legacy = await db.queryAll("SELECT * FROM settings WHERE key = 'family_name'");
+      expect(legacy).toHaveLength(0);
+
+      await db.db.update(s.clans).set({ name: "Renamed" }).where(eq(s.clans.id, 1)).run();
+      await ensureTenantSchema(db.raw);
+      const [renamed] = await db.queryAll("SELECT name FROM clans WHERE id = 1");
+      expect(renamed.name).toBe("Renamed");
     });
 
     it("does not expose a slug column or index on clans", async () => {

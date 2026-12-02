@@ -246,7 +246,7 @@ export default function TasksPage({ user, memberId, member, taskTarget, onTaskTa
   const title = user?.is_kiosk
     ? memberId
       ? `${member?.name || "Member"}’s Tasks`
-      : `${user.family_name || "Clanboard"} Clan’s Tasks`
+      : `${user.clan_name || "Clanboard"}’s Tasks`
     : "Tasks";
 
   // Show the assignee avatars on each task only on the whole-family view.

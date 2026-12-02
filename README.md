@@ -14,11 +14,13 @@ to run the core app (Google Calendar + weather are optional integrations).
 ## First run
 
 On first launch with an empty database, the server creates the initial clan and
-admin from `ADMIN_EMAIL`, `CLAN_NAME`, `ADMIN_NAME`, and `ADMIN_PASSWORD`
+admin from `ADMIN_EMAIL`, `ADMIN_NAME`, and `ADMIN_PASSWORD`
 (default `admin1234` — change this!). `ADMIN_EMAIL` is the admin's globally
 unique login username. This is the bootstrap path for upgraded installations;
 subsequently created clans come from public signup and are not tied to those
-variables.
+variables. The initial clan starts with the placeholder name "My Clan"; rename it
+in Admin → Basic Settings (each clan's name is set there, never from the
+environment).
 
 Signed-out visitors land on `/`. New clans start at `/signup`, which emails a
 temporary password; invitations use `/invite?token=…`. Clans have their own
@@ -43,7 +45,6 @@ image; keep secrets out of the image and out of version control.
 | `DATA_DIR` | `./data` | SQLite database and uploads directory |
 | `ADMIN_EMAIL` | `admin@clanboard.local` | Globally unique login email for the bootstrap admin |
 | `ADMIN_NAME` / `ADMIN_PASSWORD` | `Admin` / `admin1234` | Bootstrap admin display name and password; change the password |
-| `CLAN_NAME` | `My Clan` | Display name for the initial clan |
 | `OPERATOR_USERNAME` | built-in default | Instance operator username |
 | `OPERATOR_SECRET` / `OPERATOR_PASSWORD` / `INSTANCE_OPERATOR_SECRET` | unset | Operator secret; operator bootstrap is skipped unless username and secret exist |
 | `RESEND_API_KEY` | unset | Sends temporary passwords, invitations, and password-reset messages |
@@ -224,7 +225,6 @@ npx wrangler secret put SOCIAL_MICROSOFT_CLIENT_ID
 npx wrangler secret put SOCIAL_MICROSOFT_CLIENT_SECRET
 npx wrangler secret put SOCIAL_MICROSOFT_CALLBACK_URL
 # Optional tenant/billing configuration (defaults apply when unset):
-npx wrangler secret put CLAN_NAME
 npx wrangler secret put TRIAL_DAYS
 npx wrangler secret put DELETION_GRACE_DAYS
 npx wrangler secret put QUOTA_MEMBERS

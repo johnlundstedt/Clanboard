@@ -124,14 +124,14 @@ for (const backend of backends) {
         // BEGIN/COMMIT; real D1 on Workers supports transactions normally.
         db.db.transaction((tx) => {
           tx.insert(s.users).values({ name: "Cara", isKiosk: true }).run();
-          tx.insert(s.settings).values({ key: "family_name", value: "Lundstedt" }).run();
+          tx.insert(s.settings).values({ key: "weather_location", value: "Lundstedt" }).run();
         });
 
         const users = db.db.select().from(s.users).all();
         const setting = db.db
           .select()
           .from(s.settings)
-          .where(eq(s.settings.key, "family_name"))
+          .where(eq(s.settings.key, "weather_location"))
           .all();
         expect(users.length).toBe(1);
         expect(setting[0].value).toBe("Lundstedt");

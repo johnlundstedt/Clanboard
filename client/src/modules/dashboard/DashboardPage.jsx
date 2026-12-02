@@ -164,7 +164,7 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
   const memberName = memberId
     ? member?.name?.split(" ")[0] || data.children?.[0]?.child?.name?.split(" ")[0] || "there"
     : user?.is_kiosk
-      ? `${user.family_name || "Clanboard"} Clan`
+      ? user.clan_name || "Clanboard"
       : user?.name?.split(" ")[0] || "there";
 
   const childRows = (data.children || []).filter((c) => c.todays.length > 0);

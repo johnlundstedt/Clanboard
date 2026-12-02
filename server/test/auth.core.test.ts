@@ -203,16 +203,15 @@ for (const backend of backends) {
       expect(auth.publicUser(null)).toBeNull();
     });
 
-    it("getMePayload for an admin: family_name + all modules + full caps", async () => {
+    it("getMePayload for an admin: clan_name + all modules + full caps", async () => {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       await seedModules(db, ["dashboard", "tasks", "meal-plan", "lists", "admin", "calendar"]);
-      await db.db.insert(s.settings).values([
-        { key: "family_name", value: "Lundstedt" },
-        { key: "speech_rate", value: "0.8" },
-      ]).run();
+      await db.db.update(s.clans).set({ name: "Lundstedt" }).where(eq(s.clans.id, 1)).run();
+      await db.db.insert(s.settings).values([{ key: "speech_rate", value: "0.8" }]).run();
 
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
-      expect(me.family_name).toBe("Lundstedt");
+      expect(me.clan_name).toBe("Lundstedt");
+      expect(me).not.toHaveProperty("family_name");
       expect(me.speech_rate).toBe(0.8);
       expect(me.clan_id).toBe(1);
       expect(me.enabled_modules.sort()).toEqual([
@@ -239,10 +238,10 @@ for (const backend of backends) {
       expect(me).not.toHaveProperty("passwordHash");
     });
 
-    it("getMePayload falls back to the default family name", async () => {
+    it("getMePayload uses the default clan placeholder name", async () => {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
-      expect(me.family_name).toBe("Clanboard");
+      expect(me.clan_name).toBe("My Clan");
       expect(me.speech_rate).toBe(1);
     });
 

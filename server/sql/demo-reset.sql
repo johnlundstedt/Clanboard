@@ -62,8 +62,7 @@ INSERT INTO role_modules (clan_id, role_id, name, enabled, caps) VALUES
   (1, 3, 'calendar', 1, '{}');
 
 INSERT INTO settings (clan_id, key, value) VALUES
-  (1, 'system.onboarding_backfill_v1', '1'),
-  (1, 'family_name', 'Fraser');
+  (1, 'system.onboarding_backfill_v1', '1');
 
 INSERT INTO users (id, clan_id, name, birthday, gender, role_id, nav_scope, theme, is_admin, is_kiosk, system_account, password_hash, email, login_enabled, failed_attempts, locked, must_change_password, created_at) VALUES
   (1, 1, 'Claire', CASE WHEN date('now', '-35 years') < strftime('%Y', date('now', '-35 years')) || '-10-20' THEN CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) - 1 ELSE CAST(strftime('%Y', date('now', '-35 years')) AS INTEGER) END || '-10-20', 'female', 1, 'all', 'system', 1, 0, 0, '$2b$10$sPsEn8rorleo0FnK9vk9K.B/sKjgOTtlSTUJhmWashetyJPXKfBwS', 'demo@clanboard.app', 1, 0, 0, 0, datetime('now')),

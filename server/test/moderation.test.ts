@@ -230,11 +230,11 @@ for (const backend of backends) {
       ).resolves.toBeUndefined();
 
       await expect(
-        adminCore.updateAdminSettings(db.db, { family_name: "d4mn" }, 1)
-      ).rejects.toMatchObject({ field: "family_name" });
+        adminCore.updateAdminSettings(db.db, { clan_name: "d4mn" }, 1)
+      ).rejects.toMatchObject({ field: "clan_name" });
       await expect(
-        adminCore.updateAdminSettings(db.db, { family_name: ["d4mn"] } as any, 1)
-      ).rejects.toMatchObject({ field: "family_name" });
+        adminCore.updateAdminSettings(db.db, { clan_name: ["d4mn"] } as any, 1)
+      ).rejects.toThrow(/Clan name is required/);
       await expect(adminCore.createRole(db.db, "d4mn", {}, 1)).rejects.toMatchObject({
         field: "name",
       });

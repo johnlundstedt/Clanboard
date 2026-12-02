@@ -35,20 +35,20 @@ describe.each([
     if (name === "d1") await closeD1();
   });
 
-  it("keeps family names and weather settings per clan", async () => {
+  it("keeps clan names and weather settings per clan", async () => {
     await updateAdminSettings(db.db, {
-      family_name: "Default",
+      clan_name: "Default",
       weather_location: "London",
       weather_units: "metric",
     }, 1);
     await updateAdminSettings(db.db, {
-      family_name: "Smiths",
+      clan_name: "Smiths",
       weather_location: "Oslo",
       weather_units: "imperial",
     }, 2);
 
-    expect((await getAdminSettings(db.db, 1)).family_name).toBe("Default");
-    expect((await getAdminSettings(db.db, 2)).family_name).toBe("Smiths");
+    expect((await getAdminSettings(db.db, 1)).clan_name).toBe("Default");
+    expect((await getAdminSettings(db.db, 2)).clan_name).toBe("Smiths");
     expect(await weatherSettings(db.db, 1)).toMatchObject({
       weather_location: "London",
       weather_units: "metric",

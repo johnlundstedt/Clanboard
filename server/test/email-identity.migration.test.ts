@@ -24,7 +24,7 @@ for (const backend of backends) {
     });
 
     beforeEach(async () => {
-      initConfig({ ADMIN_EMAIL: CONFIG_EMAIL, CLAN_NAME: "My Clan" });
+      initConfig({ ADMIN_EMAIL: CONFIG_EMAIL });
       if (backend.name === "d1") {
         await closeD1();
         db = await backend.make();

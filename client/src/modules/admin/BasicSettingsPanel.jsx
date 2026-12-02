@@ -18,7 +18,7 @@ const UNITS = [
 ];
 
 export default function BasicSettingsPanel({ onSaved }) {
-  const [familyName, setFamilyName] = useState("");
+  const [clanName, setClanName] = useState("");
   const [speechRate, setSpeechRate] = useState("1");
   const [units, setUnits] = useState("metric");
   const [unitsSaved, setUnitsSaved] = useState(false);
@@ -29,11 +29,11 @@ export default function BasicSettingsPanel({ onSaved }) {
   const [siteUrl, setSiteUrl] = useState("");
   const [siteUrlSource, setSiteUrlSource] = useState("default");
   const [exporting, setExporting] = useState(false);
-  const familyNameModeration = useModerationField("family_name");
+  const clanNameModeration = useModerationField("clan_name");
 
   const refresh = useCallback(async () => {
     const [s, mods] = await Promise.all([getAdminSettings(), getAdminModules()]);
-    setFamilyName(s.family_name || "");
+    setClanName(s.clan_name || "");
     setSpeechRate(String(s.speech_rate ?? 1));
     setUnits(s.weather_units || "metric");
     setModuleStatuses(mods);
@@ -49,16 +49,16 @@ export default function BasicSettingsPanel({ onSaved }) {
   async function saveSettings() {
     setSaving(true);
     try {
-      await familyNameModeration.check(familyName);
+      await clanNameModeration.check(clanName);
       const rate = normalizeSpeechRate(speechRate);
       setSpeechRate(String(rate));
-      await setAdminSettings({ family_name: familyName, speech_rate: rate });
+      await setAdminSettings({ clan_name: clanName, speech_rate: rate });
       window.dispatchEvent(new Event("fh:modules-changed"));
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       onSaved?.();
     } catch (err) {
-      familyNameModeration.capture(err);
+      clanNameModeration.capture(err);
     } finally {
       setSaving(false);
     }
@@ -113,7 +113,6 @@ export default function BasicSettingsPanel({ onSaved }) {
     }
   }
 
-  const preview = familyName.trim() ? `${familyName.trim()} Clanboard` : "Clanboard";
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
@@ -125,10 +124,10 @@ export default function BasicSettingsPanel({ onSaved }) {
             <span className="small muted" style={{ display: "block", marginBottom: "0.25rem" }}>Clan name</span>
             <input
               className="grow"
-              value={familyName}
-              onChange={(e) => { setFamilyName(e.target.value); familyNameModeration.setError(""); }}
-              onBlur={() => familyNameModeration.check(familyName).catch(() => {})}
-              placeholder="e.g. Lundstedt"
+              value={clanName}
+              onChange={(e) => { setClanName(e.target.value); clanNameModeration.setError(""); }}
+              onBlur={() => clanNameModeration.check(clanName).catch(() => {})}
+              placeholder="e.g. The Lundstedts"
             />
           </label>
           <label className="grow" style={{ minWidth: 180 }}>
@@ -147,10 +146,11 @@ export default function BasicSettingsPanel({ onSaved }) {
         <div className="small muted" style={{ marginTop: "0.5rem" }}>
           Used when tasks are read aloud. 1 is normal speed; allowed values are 0.5 to 1.5.
         </div>
-        <FieldError message={familyNameModeration.error} />
+        <FieldError message={clanNameModeration.error} />
 
         <div className="small muted" style={{ marginTop: "0.5rem" }}>
-          Shown in the top-left corner as <strong>{preview}</strong>.
+          Shown exactly as entered in the header, on wall displays, and in invitations
+          {clanName.trim() ? <>: <strong>{clanName.trim()}</strong></> : null}.
         </div>
 
         <div className="row" style={{ marginTop: "0.75rem" }}>
