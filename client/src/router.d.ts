@@ -22,4 +22,10 @@ export interface ClanRoute {
   socialLinked?: boolean;
 }
 
+export const APP_BASE: "/app";
+
+export function appPath(path?: string): string;
+
+export function isPublicRoute(route: ClanRoute | null | undefined): boolean;
+
 export function readClanRoute(pathname?: string, search?: string): ClanRoute;

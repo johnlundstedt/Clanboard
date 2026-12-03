@@ -316,7 +316,7 @@ describe("fresh install onboarding smoke", () => {
       }
     );
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("/social-signup");
+    expect(callback.headers.get("location")).toBe("/app/social-signup");
     const pendingToken = decodeURIComponent(
       callback.headers.get("set-cookie")?.match(/clanboard_social_state=([^;]+)/)?.[1] ?? ""
     );
@@ -370,7 +370,7 @@ describe("fresh install onboarding smoke", () => {
       }
     );
     expect(loginCallback.status).toBe(302);
-    expect(loginCallback.headers.get("location")).toBe("/");
+    expect(loginCallback.headers.get("location")).toBe("/app");
     const loginCookie = cookieFrom(loginCallback);
     const loginMe = await request("/api/auth/me", { cookie: loginCookie });
     await expect(loginMe.json()).resolves.toMatchObject({

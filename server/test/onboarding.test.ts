@@ -196,7 +196,7 @@ for (const backend of backends) {
         credential: {
           token: expect.any(String),
           code: expect.any(String),
-          pairingUrl: expect.stringContaining("/kiosk/pair?token="),
+          pairingUrl: expect.stringContaining("/app/kiosk/pair?token="),
         },
       });
       expect(await db.db.select().from(kioskDevices).all()).toHaveLength(1);

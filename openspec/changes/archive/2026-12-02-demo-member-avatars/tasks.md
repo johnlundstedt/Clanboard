@@ -14,7 +14,7 @@
 ## 3. Integration check
 
 - [x] 3.1 Run `npm run db:demo-reset` against a local database, sign in with the demo credentials, and verify all five members show their avatar images (not initials) wherever avatars appear, with the images loading from `/demo/avatars/`
-- [ ] 3.2 Run the server typecheck and full server test suite and verify both pass
+- [x] 3.2 Run the server typecheck and full server test suite and verify both pass
 
 ## Workflow follow-up
 

@@ -35,7 +35,7 @@ import { initStorage, storage } from "./web/storage.js";
 import { createR2Storage } from "./core/storage-r2.js";
 import { isPhotoKeyForClan } from "./core/storage.js";
 import { createSecurity, getScope, toAuthRow } from "./web/helpers.js";
-import { hasValidSession } from "./web/landing.js";
+import { legacyAppRedirect } from "./web/legacy-redirects.js";
 import { initSecurity } from "./web/security.js";
 import { changeLog } from "./core/changes.js";
 import { getConfig, initConfig } from "./core/config.js";
@@ -364,21 +364,22 @@ async function ensureApp(env: Env): Promise<void> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    // "/" runs the Worker first (wrangler.toml run_worker_first): signed-out
-    // visitors get the marketing homepage; signed-in ones fall through to the
-    // app shell. Checked before ensureApp so the homepage never waits on boot.
-    // ASSETS.fetch bypasses run_worker_first, so "/" here is the app's
-    // index.html; "/home" is home.html (asset html_handling drops ".html").
+    // "/" runs the Worker first (wrangler.toml run_worker_first) so it can
+    // serve the marketing homepage: ASSETS.fetch bypasses run_worker_first, so
+    // "/" there would be the app shell (index.html), while "/home" is
+    // home.html (asset html_handling drops ".html"). Every visitor gets the
+    // same page; the app itself lives under /app. Former top-level app paths
+    // (also in run_worker_first) redirect permanently into /app. Both are
+    // handled before ensureApp so they never wait on boot.
     const url = new URL(request.url);
     initConfig(env);
-    if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
-      const target = (await hasValidSession(
-        request.headers.get("Cookie"),
-        getConfig().session.secret
-      ))
-        ? "/"
-        : "/home";
-      return env.ASSETS.fetch(new URL(target, url).toString()) as unknown as Response;
+    const isRead = request.method === "GET" || request.method === "HEAD";
+    if (url.pathname === "/" && isRead) {
+      return env.ASSETS.fetch(new URL("/home", url).toString()) as unknown as Response;
+    }
+    const legacyTarget = isRead ? legacyAppRedirect(url.pathname, url.search) : null;
+    if (legacyTarget) {
+      return Response.redirect(new URL(legacyTarget, url).toString(), 301);
     }
     if (url.pathname.startsWith("/c/") && (request.method === "GET" || request.method === "HEAD")) {
       return new Response("Not found", { status: 404 });

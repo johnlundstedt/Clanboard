@@ -41,7 +41,7 @@ import OperatorModerationPanel from "./modules/operator/OperatorModerationPanel.
 import FieldError from "./components/FieldError.jsx";
 import { isModerationError } from "./moderation.js";
 import { useModerationField } from "./useModeration.js";
-import { readClanRoute } from "./router.js";
+import { appPath, isPublicRoute, readClanRoute } from "./router.js";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -74,10 +74,27 @@ export default function App() {
     setKioskUnpaired(false);
   }, []);
 
+  // Views navigate with app-relative paths ("/admin"); appPath adds /app.
   const navigate = useCallback((path) => {
-    window.history.pushState({}, "", path);
+    window.history.pushState({}, "", appPath(path));
     setRoute(readClanRoute());
   }, []);
+
+  // Every way a session ends goes through here. With a target, the URL is
+  // replaced (not pushed) so Back can't return to a page that needed the old
+  // session; without one, the visitor stays where they are.
+  const endSession = useCallback((target) => {
+    haltRealtime();
+    resetRealtimeCursor();
+    setApiSession(null);
+    resetSessionState("");
+    setUser(null);
+    setLoading(false);
+    if (target) {
+      window.history.replaceState({}, "", appPath(target));
+      setRoute(readClanRoute());
+    }
+  }, [resetSessionState]);
 
   const tasksEnabled = !!user && !user.is_kiosk && (user.enabled_modules || []).includes("tasks");
 
@@ -100,7 +117,7 @@ export default function App() {
   // Keep the header count fresh: subscribe to the tasks change bus (same
   // shared realtime poller the pages use), but only once the member can see
   // tasks.
-  usePolling("tasks", refreshMyDueCount);
+  usePolling(tasksEnabled ? "tasks" : [], refreshMyDueCount);
   useEffect(() => {
     if (tasksEnabled) refreshMyDueCount();
   }, [tasksEnabled, refreshMyDueCount]);
@@ -112,19 +129,17 @@ export default function App() {
   }, [myDueCount, tasksEnabled]);
 
   useEffect(() => {
+    // A 401 on a page a signed-out visitor may use (an invitation, signup,
+    // kiosk pairing, ...) is expected and must not bounce them to the login
+    // form; anywhere else it means the session is gone.
     function onUnauthorized() {
-      resetRealtimeCursor();
-      setApiSession(null);
-      resetSessionState("");
-      setUser(null);
-      setLoading(false);
+      endSession(isPublicRoute(readClanRoute()) ? null : "/login");
+    }
+    function onLoggedOut() {
+      endSession("/login");
     }
     function onImpersonationExpired() {
-      resetRealtimeCursor();
-      setApiSession(null);
-      resetSessionState("");
-      setUser(null);
-      navigate("/operator");
+      endSession("/operator");
     }
     function onKioskUnpaired() {
       haltRealtime();
@@ -137,18 +152,20 @@ export default function App() {
       loadSession();
     }
     window.addEventListener("fh:unauthorized", onUnauthorized);
+    window.addEventListener("fh:logged-out", onLoggedOut);
     window.addEventListener("fh:impersonation-expired", onImpersonationExpired);
     window.addEventListener("fh:kiosk-unpaired", onKioskUnpaired);
     window.addEventListener("fh:modules-changed", onModulesChanged);
     window.addEventListener("fh:user-changed", onUserChanged);
     return () => {
       window.removeEventListener("fh:unauthorized", onUnauthorized);
+      window.removeEventListener("fh:logged-out", onLoggedOut);
       window.removeEventListener("fh:impersonation-expired", onImpersonationExpired);
       window.removeEventListener("fh:kiosk-unpaired", onKioskUnpaired);
       window.removeEventListener("fh:modules-changed", onModulesChanged);
       window.removeEventListener("fh:user-changed", onUserChanged);
     };
-  }, [navigate, resetSessionState]);
+  }, [endSession]);
 
   // Escape closes the avatar menu, like the item pickers elsewhere. Listening
   // on the window (rather than on the menu) means it works without the menu
@@ -321,9 +338,7 @@ export default function App() {
         user={user}
         onLogout={async () => {
           await logout();
-          setApiSession(null);
-          resetSessionState("");
-          setUser(null);
+          endSession("/login");
         }}
       />
     );
@@ -422,9 +437,7 @@ export default function App() {
                     onClick={async () => {
                       setMenuOpen(false);
                       await logout();
-                      setApiSession(null);
-                      resetSessionState("");
-                      setUser(null);
+                      endSession("/login");
                     }}
                   >
                     <LogOut size={16} /> Log out
@@ -1033,7 +1046,7 @@ function SetPasswordScreen({ user, onDone }) {
           {error && <p className="small" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
           <button className="primary" type="submit" disabled={busy} style={{ marginBottom: "1.25rem" }}>{busy ? "Saving…" : "Save new password"}</button>
         </div>
-        <button type="button" className="small" style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer" }} onClick={async () => { await logout(); window.dispatchEvent(new Event("fh:unauthorized")); }}>
+        <button type="button" className="small" style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer" }} onClick={async () => { await logout(); window.dispatchEvent(new Event("fh:logged-out")); }}>
           Log out
         </button>
       </form>

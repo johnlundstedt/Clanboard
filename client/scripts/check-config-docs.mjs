@@ -7,18 +7,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const readme = readFileSync(join(root, "README.md"), "utf8");
 const config = readFileSync(join(root, "server", "src", "core", "config.ts"), "utf8");
 const spec = readFileSync(join(root, "docs", "spec.md"), "utf8");
-const delta = readFileSync(
-  join(
-    root,
-    "openspec",
-    "changes",
-    "consumer-social-sign-in",
-    "specs",
-    "social-sign-in",
-    "spec.md"
-  ),
-  "utf8"
-);
+// The consumer-social-sign-in change is archived; its requirements live in
+// the main social-sign-in spec now.
+const delta = readFileSync(join(root, "openspec", "specs", "social-sign-in", "spec.md"), "utf8");
 const settingsPanel = readFileSync(
   join(root, "client", "src", "modules", "admin", "BasicSettingsPanel.jsx"),
   "utf8"

@@ -6,39 +6,19 @@ Defines how one Clanboard instance separates clans, resolves clan-scoped entry U
 
 ## Requirements
 
-### Requirement: Clan slug identifies a clan at entry
-
-The system SHALL resolve a URL slug to exactly one clan for signup, login, invite, kiosk, and kiosk-pairing entry points. An unknown or ineligible slug MUST NOT expose clan data.
-
-#### Scenario: Known slug resolves
-
-- **WHEN** a user opens `/c/smiths/login` and `smiths` is a known clan
-- **THEN** the login screen is scoped to the `smiths` clan
-
-#### Scenario: Unknown slug is rejected
-
-- **WHEN** a user opens a clan URL with a slug that does not exist
-- **THEN** the system returns a not-found result without revealing whether other clans exist
-
-#### Scenario: Pairing URL resolves to a clan
-
-- **WHEN** a user opens `/c/smiths/kiosk/pair` and `smiths` is a known clan
-- **THEN** the pairing credential is validated only against the `smiths` clan
-- **AND** an unknown slug is rejected without revealing whether other clans exist
-
 ### Requirement: Session is bound to one clan
 
-A successful login SHALL bind the session to the authenticated user's clan. Every later API request MUST use that bound clan and MUST NOT trust a client-supplied clan identifier.
+A successful password, social, or token-based login SHALL bind the session to the authenticated user's clan. Every later API request MUST use that bound clan and MUST NOT trust a client-supplied clan identifier.
 
 #### Scenario: Login binds the clan
 
-- **WHEN** a member of clan `smiths` signs in successfully
+- **WHEN** a member of clan `smiths` signs in successfully with a password or social provider
 - **THEN** subsequent API requests are evaluated in the `smiths` clan context
 
 #### Scenario: Conflicting URL slug is ignored
 
-- **WHEN** a user signed into `smiths` opens a page under `/c/jones/...`
-- **THEN** the system rejects or redirects the request instead of switching tenant context
+- **WHEN** a user signed into `smiths` opens a legacy `/c/jones/...` URL
+- **THEN** the system returns a not-found result without switching tenant context
 
 #### Scenario: Membership mismatch is rejected
 
@@ -75,7 +55,7 @@ All domain reads and writes SHALL be limited to the session clan. Domain data in
 
 ### Requirement: Tenant-local keys may repeat across clans
 
-Names and time slots that are unique inside a clan SHALL be reusable in a different clan. Uniqueness within one clan MUST still be enforced where it is part of existing behavior.
+Names and time slots that are unique inside a clan SHALL be reusable in a different clan. Uniqueness within one clan MUST still be enforced where it is part of existing behavior. Login email is a global exception and MUST NOT be reused across clans.
 
 #### Scenario: Duplicate role names across clans
 
@@ -91,6 +71,11 @@ Names and time slots that are unique inside a clan SHALL be reusable in a differ
 
 - **WHEN** an admin creates a second role with the same name in the same clan
 - **THEN** the system rejects the duplicate
+
+#### Scenario: Login email is global
+
+- **WHEN** a user in `smiths` and a user in `jones` attempt to use the same normalized login email
+- **THEN** the second identity is rejected
 
 ### Requirement: Realtime events do not cross clans
 
@@ -133,3 +118,69 @@ Uploaded files SHALL belong to one clan and MUST NOT be retrievable through a di
 
 - **WHEN** a `jones` session requests a file owned by `smiths`
 - **THEN** the system denies access
+
+### Requirement: Login email identifies the tenant
+
+The system SHALL resolve the tenant from the globally unique email used at sign-in. A signed-in browser MUST open the application from a slugless entry path using the session's clan.
+
+#### Scenario: Email login opens the app
+
+- **WHEN** a user signs in with a globally unique email and valid password
+- **THEN** the session is bound to that user's clan and the app opens at `/app`
+
+#### Scenario: Unknown email is rejected
+
+- **WHEN** a user signs in with an email that has no login-capable account
+- **THEN** the system rejects sign-in without revealing whether the email exists
+
+### Requirement: Entry tokens identify their clan
+
+Unauthenticated entry tokens MUST carry enough server-side state to identify their clan without a URL tenant identifier. Invitation, verification, and kiosk pairing flows MUST NOT require a client-supplied clan slug.
+
+#### Scenario: Invitation token opens its clan
+
+- **WHEN** an invited user opens `/app/invite?token=...` with a valid token
+- **THEN** the invitation's clan is used for acceptance
+
+#### Scenario: Pairing token opens its clan
+
+- **WHEN** an unpaired wall display opens `/app/kiosk/pair?token=...` with a valid token
+- **THEN** the pairing token's clan and device are used for pairing
+
+#### Scenario: Foreign or stale token is rejected
+
+- **WHEN** a token has expired, was already used, or no longer identifies a valid clan resource
+- **THEN** the system rejects the entry without creating a session
+
+### Requirement: Clan URLs are unavailable
+
+Clan-scoped URL prefixes MUST NOT be accepted as entry points. Legacy paths MUST return a not-found result without resolving or revealing a clan.
+
+#### Scenario: Legacy login URL
+
+- **WHEN** a visitor opens `/c/smiths/login`
+- **THEN** the system returns a not-found result
+
+#### Scenario: Legacy kiosk URL
+
+- **WHEN** a display opens `/c/smiths/kiosk/pair?token=...`
+- **THEN** the system returns a not-found result and does not pair the device
+
+### Requirement: Social identity resolves one tenant
+
+The system SHALL resolve the tenant for a social callback from the linked user or pending social signup context. Provider profile fields and client-supplied clan identifiers MUST NOT select or switch tenant context.
+
+#### Scenario: Linked user resolves the tenant
+
+- **WHEN** a linked social identity authenticates successfully
+- **THEN** the tenant is resolved from that user's clan
+
+#### Scenario: Pending signup resolves no tenant
+
+- **WHEN** an unmatched social identity has only a pending signup context
+- **THEN** no authenticated clan session is issued until signup creates the clan and owner
+
+#### Scenario: Provider profile cannot select a tenant
+
+- **WHEN** a provider profile contains a clan name, domain, or identifier
+- **THEN** the system ignores it for tenant resolution

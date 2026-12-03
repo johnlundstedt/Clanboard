@@ -2,6 +2,7 @@
 // live in deployment config; the legacy site_url setting is only a fallback.
 
 import type { DbClient } from "./db.js";
+import { absoluteAppUrl } from "./app-paths.js";
 import { getSetting } from "./db.js";
 import { getConfig } from "./config.js";
 
@@ -87,7 +88,7 @@ export async function sendWelcomeEmail(db: DbClient, to: string): Promise<void> 
     subject: "Welcome to Clanboard!",
     text: `Welcome to Clanboard!
 
-Your account is ready. Sign in at ${base} — add it to your home screen (PWA) from the address bar and you'll have the whole family board one tap away.
+Your account is ready. Sign in at ${absoluteAppUrl(base, "/login")} — add it to your home screen (PWA) from the address bar and you'll have the whole family board one tap away.
 
 You'll get a separate email with a temporary password for your first sign-in.`,
   });
@@ -107,7 +108,7 @@ export async function sendInviteEmail(
 
 Accept the invitation:
 
-${base}/invite?token=${encodeURIComponent(token)}
+${absoluteAppUrl(base, `/invite?token=${encodeURIComponent(token)}`)}
 
 The link expires in 72 hours.`,
   });
@@ -130,6 +131,6 @@ Your temporary password is:
 
   ${password}
 
-Sign in at ${base} with your member name and this password. You'll be asked to choose a new password on your first sign-in.`,
+Sign in at ${absoluteAppUrl(base, "/login")} with your member name and this password. You'll be asked to choose a new password on your first sign-in.`,
   });
 }

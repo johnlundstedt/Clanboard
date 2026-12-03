@@ -20,9 +20,17 @@ compatibility_flags = ["nodejs_compat"]
 directory = "../client/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-# "/" goes through the Worker so signed-out visitors get the marketing
-# homepage (client/public/home.html) instead of the app shell.
-run_worker_first = ["/", "/c/*", "/api/*", "/uploads/*"]
+# "/" goes through the Worker so every visitor gets the marketing homepage
+# (client/public/home.html) instead of the app shell, which lives under /app.
+# The former top-level app paths go through it too, so they can be redirected
+# permanently into /app (see src/web/legacy-redirects.ts; a test keeps the two
+# lists in sync).
+run_worker_first = [
+  "/", "/c/*", "/api/*", "/uploads/*",
+  "/login", "/signup", "/social-signup", "/onboarding", "/invite",
+  "/kiosk", "/kiosk/pair", "/billing", "/billing/success", "/profile",
+  "/admin", "/admin/*", "/operator",
+]
 
 [[d1_databases]]
 binding = "CLANBOARD"

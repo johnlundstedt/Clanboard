@@ -31,7 +31,7 @@
 
 ## 5. Integration verification
 
-- [ ] 5.1 Run server typecheck and the full server test suite; verify both pass with no skipped demo reset assertions.
+- [x] 5.1 Run server typecheck and the full server test suite; verify both pass with no skipped demo reset assertions.
 - [x] 5.2 Run client tests and production build; verify both pass.
 - [x] 5.3 Run `npx openspec validate demo-environment-reset --strict`; verify the change is valid.
 - [x] 5.4 Apply schema and reset SQL to a fresh local database, sign in with the published demo credentials, and verify the Fraser dashboard shows chores, store lists, and the current week's meal plan.

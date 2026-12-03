@@ -53,7 +53,7 @@ for (const backend of backends) {
     it("creates a pending device with a hidden user and a usable credential", async () => {
       const created = await kiosk.createKioskDevice(db.db, { label: "Kitchen" }, 1, 1);
       expect(created.device).toMatchObject({ label: "Kitchen", status: "pending" });
-      expect(created.credential.pairingUrl).toContain("/kiosk/pair?token=");
+      expect(created.credential.pairingUrl).toContain("/app/kiosk/pair?token=");
       expect(created.credential.code).toMatch(/^[0-9A-F]{4}/);
 
       const user = await db.db.select().from(s.users).where(eq(s.users.id, created.device.userId)).get();

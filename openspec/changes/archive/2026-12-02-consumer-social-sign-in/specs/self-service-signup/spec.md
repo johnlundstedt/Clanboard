@@ -4,32 +4,42 @@
 
 ### Requirement: Signup creates a clan and its first admin
 
-The system SHALL let an unauthenticated visitor create a clan through email signup or a verified social provider flow. Email signup SHALL collect clan name, billing email, and admin display name and mail a temporary password. Social signup SHALL collect clan and admin names after provider verification and MUST NOT create a local password or send a temporary-password email. On success, the clan, pending billing identity, first admin, defaults, and roles MUST be created together.
+The system SHALL let an unauthenticated visitor create a clan by email signup (clan name, billing email, admin display name; no password field; a temporary password is mailed) or by a verified social provider (clan and admin names; no local password or email). Signup MUST pass abuse checks, enforce one trial per email, and reject duplicate login emails. On success the clan, pending billing identity, first admin, defaults, and roles MUST be created together, with no session opened.
 
 #### Scenario: Successful signup
 
-- **WHEN** a visitor submits valid email signup details with email delivery configured
-- **THEN** a clan, pending billing identity, and one admin with a generated temporary password are created together
+- **WHEN** a visitor submits a valid, unused email and complete signup details with email delivery configured
+- **THEN** a clan is created without a public slug, a verified-pending billing identity is created, and one admin member uses the billing email as their login email with a generated temporary password
 
 #### Scenario: Successful social signup
 
 - **WHEN** an unmatched verified provider user confirms valid clan and admin names
 - **THEN** a clan, pending billing identity, and one passwordless admin linked to that provider are created together
 
-#### Scenario: No session after email signup
+#### Scenario: No session after signup
 
 - **WHEN** email signup succeeds
-- **THEN** the client shows a check-email state and the visitor must sign in before entering the app
+- **THEN** the client shows a check-email state and the visitor must sign in with the mailed temporary password before entering the app
 
 #### Scenario: No session before social signup completion
 
 - **WHEN** a verified social provider has no matching user and the signup form has not been completed
 - **THEN** no clan, billing identity, or authenticated session is created
 
+#### Scenario: Email delivery unavailable
+
+- **WHEN** email sending is not configured at email signup
+- **THEN** the system rejects signup with a setup error and creates no clan, billing identity, user, or password
+
 #### Scenario: Failed signup leaves no partial clan
 
 - **WHEN** any part of signup fails after validation
 - **THEN** the system leaves no accessible clan, user, billing identity, module, or role from that attempt
+
+#### Scenario: Duplicate owner email
+
+- **WHEN** a visitor signs up with an email already used by another login-capable user
+- **THEN** the system rejects signup without creating a clan, billing identity, or user
 
 ### Requirement: Signup is abuse-resistant
 

@@ -169,7 +169,7 @@ This is a first-class architectural constraint, not just a feature:
 - Apple Calendar / CalDAV sync alongside Google
 
 ## Operational Notes
-- Tenant entry points are `/signup`, `/social-signup`, `/login`, `/profile`, `/onboarding`, `/invite?token=…`, `/operator`, `/admin`, `/billing`, and `/kiosk`; README is the canonical setup and migration guide
+- `/` is the marketing homepage for every visitor; the app lives under `/app`. Tenant entry points are `/app/signup`, `/app/social-signup`, `/app/login`, `/app/profile`, `/app/onboarding`, `/app/invite?token=…`, `/app/operator`, `/app/admin`, `/app/billing`, and `/app/kiosk`; the former top-level paths redirect permanently into `/app`. README is the canonical setup and migration guide
 - Email signup requires configured email delivery, mails a temporary password, and starts the trial on first successful login; social signup creates a passwordless owner with a verified billing identity and starts the trial at signup completion; one trial is allowed per billing email; inactive/restricted clans block member-facing changes and kiosk pairing
 - SQLite deployments use WAL-safe backups; D1 deployments use exports; upload/R2 assets must be backed up separately and restores rehearsed before migration
 - One browser session belongs to one clan: log out and sign in with a different email to switch clans; kiosk sessions are bound further to one device and show an unpaired screen after revocation

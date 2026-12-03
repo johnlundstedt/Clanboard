@@ -16,7 +16,7 @@ import { configureModeration, moderationEnabledFromEnv } from "./core/moderation
 import { createFsStorage } from "./core/storage-fs.js";
 import { isPhotoKeyForClan } from "./core/storage.js";
 import { createSecurity, getScope } from "./web/helpers.js";
-import { hasValidSession } from "./web/landing.js";
+import { registerSitePages } from "./web/site-pages.js";
 import { initSecurity, security as getSecurity } from "./web/security.js";
 import { initStorage, storage } from "./web/storage.js";
 import { registerModule, initModules, mountModules, startModuleJobs, listModulesStatus } from "./modules/registry.js";
@@ -180,18 +180,9 @@ try {
   console.error("[static] missing client index.html:", err);
 }
 
-// Marketing homepage: signed-out visitors to "/" get home.html; signed-in
-// users fall through to the app shell (same rule as the Worker).
-let homeContent = "";
-try {
-  homeContent = fs.readFileSync(path.join(publicDir, "home.html"), "utf8");
-} catch {
-  // No home.html in the build: "/" just serves the app as before.
-}
-app.get("/", async (c, next) => {
-  if (!homeContent || (await hasValidSession(c.req.header("Cookie"), secret))) return next();
-  return c.html(homeContent, 200);
-});
+// Marketing pages at "/", "/privacy", "/terms" and permanent redirects from
+// the former top-level app paths into /app (same rules as the Worker).
+registerSitePages(app, publicDir);
 
 app.get("/c/*", (c) => c.text("Not found", 404));
 

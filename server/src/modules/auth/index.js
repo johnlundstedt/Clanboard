@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { absoluteAppUrl, appUrl } from "../../core/app-paths.js";
 import * as core from "../../core/auth.js";
 import * as email from "../../core/email.js";
 import { security } from "../../web/security.js";
@@ -222,7 +223,7 @@ app.post("/invites", (c) =>
         role: invite.role,
         expires_at: invite.expiresAt,
         token: invite.token,
-        url: `${base}/invite?token=${encodeURIComponent(invite.token)}`,
+        url: absoluteAppUrl(base, `/invite?token=${encodeURIComponent(invite.token)}`),
       },
     };
   })
@@ -277,8 +278,8 @@ app.post("/billing/checkout", (c) =>
       ok: true,
       ...(await createCheckoutSession(scope.db, scope.clanId, {
         plan: body.plan,
-        successUrl: `${base}/billing/success`,
-        cancelUrl: `${base}/billing`,
+        successUrl: absoluteAppUrl(base, "/billing/success"),
+        cancelUrl: absoluteAppUrl(base, "/billing"),
       })),
     };
   })
@@ -292,7 +293,7 @@ app.post("/billing/portal", (c) =>
     return {
       ok: true,
       ...(await createBillingPortalSession(scope.db, scope.clanId, {
-        returnUrl: `${base}/billing`,
+        returnUrl: absoluteAppUrl(base, "/billing"),
       })),
     };
   })
@@ -426,11 +427,11 @@ app.get("/social/:provider/callback", async (c) => {
       const active = await activateSocialSignIn(db, resolution.user);
       const session = socialSessionData(active);
       await security().setSession(c, session.userId, session.clanId);
-      return c.redirect("/", 302);
+      return c.redirect(appUrl("/"), 302);
     }
     if (resolution.outcome === "explicit-link") {
       await linkSocialIdentity(db, resolution.identity.id, actor);
-      return c.redirect("/profile?security=1&social_linked=1", 302);
+      return c.redirect(appUrl("/profile?security=1&social_linked=1"), 302);
     }
     await setSocialCookie(
       c,
@@ -444,7 +445,7 @@ app.get("/social/:provider/callback", async (c) => {
       },
       cookieSecure(c)
     );
-    return c.redirect("/social-signup", 302);
+    return c.redirect(appUrl("/social-signup"), 302);
   } catch (err) {
     return socialErrorFrom(c, err);
   }

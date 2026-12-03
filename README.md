@@ -22,8 +22,9 @@ variables. The initial clan starts with the placeholder name "My Clan"; rename i
 in Admin → Basic Settings (each clan's name is set there, never from the
 environment).
 
-Signed-out visitors land on `/`. New clans start at `/signup`, which emails a
-temporary password; invitations use `/invite?token=…`. Clans have their own
+The site root `/` is the marketing homepage for every visitor; the app itself
+lives under `/app`. New clans start at `/app/signup`, which emails a temporary
+password; invitations use `/app/invite?token=…`. Clans have their own
 members, settings, quotas, billing identity, modules, and wall displays, but no
 public clan URL.
 
@@ -115,18 +116,25 @@ never returned to the browser.
 
 | Path | Purpose |
 | --- | --- |
-| `/` | Marketing page when signed out, app shell when signed in |
-| `/login` | Email/password sign-in |
-| `/signup` | Create a new clan |
-| `/social-signup` | Finish social signup after a verified provider callback |
-| `/profile` | Personal settings and social sign-in links |
-| `/onboarding` | First-login family and wall-display setup |
-| `/invite?token=…` | Accept an invitation |
-| `/admin[/section]` | Clan admin |
-| `/billing`, `/billing/success` | Billing and checkout return |
-| `/kiosk` | Wall display |
-| `/kiosk/pair?token=…` | Pair a new wall display from a QR code |
-| `/operator` | Instance operator console |
+| `/` | Marketing homepage (the same for every visitor) |
+| `/privacy`, `/terms` | Privacy policy and terms (placeholders) |
+| `/app` | The board for the signed-in clan |
+| `/app/login` | Email/password sign-in; every logout lands here |
+| `/app/signup` | Create a new clan |
+| `/app/social-signup` | Finish social signup after a verified provider callback |
+| `/app/profile` | Personal settings and social sign-in links |
+| `/app/onboarding` | First-login family and wall-display setup |
+| `/app/invite?token=…` | Accept an invitation |
+| `/app/admin[/section]` | Clan admin |
+| `/app/billing`, `/app/billing/success` | Billing and checkout return |
+| `/app/kiosk` | Wall display |
+| `/app/kiosk/pair?token=…` | Pair a new wall display from a QR code |
+| `/app/operator` | Instance operator console |
+
+The former top-level app paths (`/login`, `/invite?token=…`, `/kiosk/pair?token=…`,
+`/admin/…`, and so on) permanently redirect to the same path under `/app` with the
+query string kept, so older emails, printed pairing QR codes, and bookmarks keep
+working. The installed app (PWA) is scoped to `/app` and opens there.
 
 A signed-in browser session belongs to exactly one clan. Old tenant-prefixed
 URLs return 404 and never switch tenant context; log out and log back in with a
@@ -135,16 +143,16 @@ wall display and show an unpaired screen if that device is revoked.
 
 ## Signup, trial, and billing
 
-New clans are created at `/signup`, which requires configured email delivery and
+New clans are created at `/app/signup`, which requires configured email delivery and
 does not open a session. The server emails a temporary password; the owner's
 first successful login activates the trial, then the forced password change and
-`/onboarding` wizard configure family members and an optional wall display. One
+`/app/onboarding` wizard configure family members and an optional wall display. One
 trial is allowed per billing email. Member, calendar, and upload quotas come from
 the environment defaults or the clan's billing override.
 
 Set the Stripe secret key, webhook secret, monthly Price ID, and yearly Price ID
 to enable billing. Configure the webhook endpoint at
-`/api/auth/billing/webhook`; checkout returns to `/billing/success`, and the
+`/api/auth/billing/webhook`; checkout returns to `/app/billing/success`, and the
 billing portal is opened from that clan's Billing screen. Payment failures
 and expired trials restrict member-facing changes. Ownership transfers are
 performed in Admin > Billing and require another active admin.
@@ -152,7 +160,7 @@ performed in Admin > Billing and require another active admin.
 ## Operator console
 
 Set `OPERATOR_USERNAME` and one of `OPERATOR_SECRET`, `OPERATOR_PASSWORD`, or
-`INSTANCE_OPERATOR_SECRET`, then sign in at `/operator`. Operators can list and
+`INSTANCE_OPERATOR_SECRET`, then sign in at `/app/operator`. Operators can list and
 manage clans, plans, quotas, billing identities, signup state, and instance
 audit entries. Operator impersonation is short-lived and read-only by default;
 it is visibly marked in the UI and audited.
@@ -161,7 +169,7 @@ it is visibly marked in the UI and audited.
 
 Use Admin > Wall displays to add a device. The UI generates the QR code locally
 from a 15-minute pairing URL and also shows a manual fallback code. Pairing at
-`/kiosk/pair?token=…` creates a hidden per-device user and binds the
+`/app/kiosk/pair?token=…` creates a hidden per-device user and binds the
 session to that device. Regenerating replaces the credential, revoking
 immediately invalidates sessions and shows the unpaired screen, and the admin
 list shows status and last-seen time. There is no shared wall-display password
@@ -177,7 +185,7 @@ cd server && npm install && npm run dev
 cd client && npm install && npm run dev
 ```
 
-Visit http://localhost:5173
+Visit http://localhost:5173 for the marketing homepage and http://localhost:5173/app for the app
 
 Public signup requires working email delivery. Set `RESEND_API_KEY`, or add the
 Resend API key in Admin settings, before testing signup; the signup route rejects

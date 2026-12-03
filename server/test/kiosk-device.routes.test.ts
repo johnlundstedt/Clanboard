@@ -157,7 +157,7 @@ describe("admin wall-display route handlers", () => {
       credential: { pairingUrl: string };
     };
     expect(body.device.label).toBe("Kitchen");
-    expect(body.credential.pairingUrl).toContain("/kiosk/pair?token=");
+    expect(body.credential.pairingUrl).toContain("/app/kiosk/pair?token=");
 
     const listed = await app.request("/api/admin/devices", { headers: { cookie: adminCookie } });
     expect(listed.status).toBe(200);

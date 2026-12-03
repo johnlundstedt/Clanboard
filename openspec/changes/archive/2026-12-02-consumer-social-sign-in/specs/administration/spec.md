@@ -4,7 +4,7 @@
 
 ### Requirement: Clan admins can manage members
 
-A clan admin SHALL be able to add, edit, and remove members in their clan and set each member's role, admin flag, login state, email, password, and module overrides. Social-linked members MAY have no local password, and login emails MUST remain globally unique. Wall displays are managed separately as devices, not as a generic member type.
+A clan admin SHALL add, edit, and remove members and set role, admin flag, login state, email, password, and module overrides. Login emails MUST be globally unique; non-login members MAY have no email, and social-linked members MAY have no local password. Wall displays remain devices. The owner-only first-login wizard creates members by the same rules and MUST NOT grant admin rights.
 
 #### Scenario: Change a member's role
 
@@ -21,24 +21,39 @@ A clan admin SHALL be able to add, edit, and remove members in their clan and se
 - **WHEN** a clan admin targets a member from another clan
 - **THEN** the system reports the member as not found
 
+#### Scenario: Duplicate login email is rejected
+
+- **WHEN** a clan admin or onboarding batch assigns a member an email already used by another login-capable user anywhere in the instance
+- **THEN** the system rejects the change or batch without modifying either user
+
+#### Scenario: Non-login member has no email
+
+- **WHEN** a clan admin or onboarding batch creates a member with login disabled and no email
+- **THEN** the member is created and cannot use email/password sign-in
+
 #### Scenario: Social-linked member has no local password
 
 - **WHEN** a clan admin views or edits a member who signs in only with a social provider
 - **THEN** the member has no local password to display, reset, or require changing
 
-#### Scenario: Duplicate login email is rejected
+#### Scenario: Wizard-created members are non-admins
 
-- **WHEN** a clan admin assigns a member an email already used by another login-capable user anywhere in the instance
-- **THEN** the system rejects the change without modifying either user
+- **WHEN** the first-login wizard creates additional members
+- **THEN** each created member has `is_admin` false regardless of assigned role
 
 ### Requirement: Password reset and unlock are safe
 
-A clan admin MUST be able to reset a member's local password and clear account lockout. For a member with a local password, the system MUST deliver a temporary password only to the member's verified email, force a password change on next login, and avoid exposing the temporary password in responses or logs. A social-only member with no local password MUST NOT receive a generated reset password.
+A clan admin MUST be able to reset a member's local password and clear account lockout. A temporary password, whether from a reset, signup, or onboarding, MUST go only to the member's verified email, force a password change on next login, and never appear in responses or logs. A social-only member with no local password MUST NOT receive a generated reset password.
 
 #### Scenario: Reset password
 
 - **WHEN** a clan admin resets a member with a local password and valid email
 - **THEN** the member receives a temporary password by email and must change it at next sign-in
+
+#### Scenario: Onboarding temporary password
+
+- **WHEN** onboarding creates a login-enabled member without an admin-supplied password
+- **THEN** the member receives a temporary password by email, must change it at next sign-in, and the password is absent from API responses and logs
 
 #### Scenario: Reset a social-only member
 

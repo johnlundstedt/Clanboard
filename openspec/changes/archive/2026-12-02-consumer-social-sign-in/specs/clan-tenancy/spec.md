@@ -13,8 +13,8 @@ A successful password, social, or token-based login SHALL bind the session to th
 
 #### Scenario: Conflicting URL slug is ignored
 
-- **WHEN** a user signed into `smiths` opens a page under `/c/jones/...`
-- **THEN** the system rejects or redirects the request instead of switching tenant context
+- **WHEN** a user signed into `smiths` opens a legacy `/c/jones/...` URL
+- **THEN** the system returns a not-found result without switching tenant context
 
 #### Scenario: Membership mismatch is rejected
 

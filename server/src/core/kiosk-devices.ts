@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { appUrl } from "./app-paths.js";
 import type { DbClient } from "./db.js";
 import { auditEntries, clans, kioskDevices, users } from "../schema.js";
 import { badRequest, forbidden, notFound } from "./errors.js";
@@ -106,7 +107,7 @@ async function issueCredential(_db: DbClient, _clanId: number): Promise<PairingC
   return {
     token,
     code: formatPairingCode(token),
-    pairingUrl: `/kiosk/pair?token=${token}`,
+    pairingUrl: appUrl(`/kiosk/pair?token=${token}`),
     expiresAt: new Date(Date.now() + PAIRING_TTL_MS).toISOString(),
   };
 }

@@ -244,7 +244,7 @@ for (const backend of backends) {
       { headers: { cookie: cookieHeader(token), "cf-connecting-ip": "203.0.113.21" } }
     );
     expect(response.status, await response.clone().text()).toBe(302);
-    expect(response.headers.get("location")).toBe("/");
+    expect(response.headers.get("location")).toBe("/app");
     const sessionCookie = response.headers.get("set-cookie") ?? "";
     expect(sessionCookie).toContain("clanboard_session=");
     const identity = await db.db
@@ -416,7 +416,7 @@ for (const backend of backends) {
       }
     );
     expect(callback.status).toBe(302);
-    expect(callback.headers.get("location")).toBe("/profile?security=1&social_linked=1");
+    expect(callback.headers.get("location")).toBe("/app/profile?security=1&social_linked=1");
 
     const linked = await db.db
       .select()
