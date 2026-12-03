@@ -124,6 +124,23 @@ describe("demo reset SQL", () => {
     ]);
   });
 
+  it("gives every seeded member their own avatar and restores it after visitor edits", async () => {
+    const expected = [
+      "/demo/avatars/Claire.png",
+      "/demo/avatars/Jamie.png",
+      "/demo/avatars/Brianna.png",
+      "/demo/avatars/William.png",
+      "/demo/avatars/Frances.png",
+    ];
+    await reset();
+    expect((await rows("SELECT photo_url FROM users ORDER BY id")).map((row) => row.photo_url)).toEqual(expected);
+
+    db.raw.exec("UPDATE users SET photo_url = 'clan/1/visitor-upload.jpg' WHERE id = 2");
+    db.raw.exec("UPDATE users SET photo_url = NULL WHERE id = 5");
+    await reset();
+    expect((await rows("SELECT photo_url FROM users ORDER BY id")).map((row) => row.photo_url)).toEqual(expected);
+  });
+
   it("seeds age-appropriate chores with history and adult review", async () => {
     await reset();
     const monday = mondayOf();

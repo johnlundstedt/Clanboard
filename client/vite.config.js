@@ -49,6 +49,9 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,png,svg,woff2}"],
+        // Demo household avatars ship in every build so the demo site can serve
+        // them, but installed apps never need them offline.
+        globIgnores: ["demo/**"],
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
         runtimeCaching: [
