@@ -3,6 +3,8 @@ import { Sunrise, Sandwich, CookingPot, Apple } from "lucide-react";
 import { getMealWeek, setMealEntry } from "../../api.js";
 import { usePolling } from "../../realtime.js";
 import AutoTextarea from "../../components/AutoTextarea.jsx";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 const SLOTS = [
   ["breakfast", "Breakfast", Sunrise],
@@ -65,6 +67,8 @@ export default function MealPlanPage({ user }) {
   const [entries, setEntries] = useState({});
   const [drafts, setDrafts] = useState({});
   const [saving, setSaving] = useState(new Set());
+  const [moderationKey, setModerationKey] = useState(null);
+  const textModeration = useModerationField("text");
 
   const adult = !!user?.is_admin;
   const caps = user?.caps?.["meal-plan"] || {};
@@ -117,9 +121,12 @@ export default function MealPlanPage({ user }) {
 
   async function save(date, slot) {
     if (!canEdit) return;
-    const text = drafts[`${date}:${slot}`] !== undefined ? drafts[`${date}:${slot}`] : (entries[date]?.[slot] || "");
-    setSaving((s) => new Set(s).add(`${date}:${slot}`));
+    const key = `${date}:${slot}`;
+    const text = drafts[key] !== undefined ? drafts[key] : (entries[date]?.[slot] || "");
+    setSaving((s) => new Set(s).add(key));
     try {
+      setModerationKey(key);
+      await textModeration.check(text);
       await setMealEntry(date, slot, text);
       setEntries((prev) => {
         const newMap = { ...prev };
@@ -128,9 +135,11 @@ export default function MealPlanPage({ user }) {
         else delete newMap[date][slot];
         return newMap;
       });
-      setDrafts((d) => { const nd = { ...d }; delete nd[`${date}:${slot}`]; return nd; });
+      setDrafts((d) => { const nd = { ...d }; delete nd[key]; return nd; });
+    } catch (err) {
+      textModeration.capture(err);
     } finally {
-      setSaving((s) => { const ns = new Set(s); ns.delete(`${date}:${slot}`); return ns; });
+      setSaving((s) => { const ns = new Set(s); ns.delete(key); return ns; });
     }
   }
 
@@ -179,7 +188,12 @@ export default function MealPlanPage({ user }) {
               entries={entries}
               saving={saving}
               canEdit={canEdit}
-              onDraft={setDrafts}
+              moderationKey={moderationKey}
+              moderationError={textModeration.error}
+              onDraft={(key, value) => {
+                textModeration.setError("");
+                setDrafts((d) => ({ ...d, [key]: value }));
+              }}
               onSave={save}
             />
           ))}
@@ -202,7 +216,7 @@ export default function MealPlanPage({ user }) {
 
 // One grid row: the slot label (icon over text) plus a textarea per day, all
 // on the same CSS grid row so the label centers exactly against the cell.
-function MealRow({ slot, label, Icon, days, drafts, entries, saving, canEdit, onDraft, onSave }) {
+function MealRow({ slot, label, Icon, days, drafts, entries, saving, canEdit, moderationKey, moderationError, onDraft, onSave }) {
   return (
     <>
       <div className="meal-slot-label">
@@ -214,7 +228,7 @@ function MealRow({ slot, label, Icon, days, drafts, entries, saving, canEdit, on
           <AutoTextarea
             rows={4}
             value={drafts[`${date}:${slot}`] !== undefined ? drafts[`${date}:${slot}`] : (entries[date]?.[slot] || "")}
-            onChange={(e) => onDraft((d) => ({ ...d, [`${date}:${slot}`]: e.target.value }))}
+            onChange={(e) => onDraft(`${date}:${slot}`, e.target.value)}
             onBlur={() => onSave(date, slot)}
             onKeyDown={(e) => {
               if ((e.ctrlKey || e.metaKey) && e.key === "Enter") e.target.blur();
@@ -222,6 +236,7 @@ function MealRow({ slot, label, Icon, days, drafts, entries, saving, canEdit, on
             placeholder={SLOT_HINTS[slot][i]}
             disabled={!canEdit || saving.has(`${date}:${slot}`)}
           />
+          {moderationKey === `${date}:${slot}` && <FieldError message={moderationError} />}
         </div>
       ))}
     </>

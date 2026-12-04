@@ -17,9 +17,14 @@ async function tableHasColumn(db, table, column) {
 }
 
 export async function ensureListItemsColumns(db) {
-  const columns = ["checked_at", "deleted_at"];
-  for (const column of columns) {
+  const columns = [
+    ["clan_id", "INTEGER NOT NULL DEFAULT 1 REFERENCES clans(id) ON DELETE CASCADE"],
+    ["checked_at", "TEXT"],
+    ["deleted_at", "TEXT"],
+  ];
+  for (const [column, type] of columns) {
     if (await tableHasColumn(db, "list_items", column)) continue;
-    await db.exec(`ALTER TABLE list_items ADD COLUMN ${column} TEXT`);
+    await db.exec(`ALTER TABLE list_items ADD COLUMN ${column} ${type}`);
   }
+  await db.exec("CREATE INDEX IF NOT EXISTS idx_list_items_clan ON list_items(clan_id)");
 }

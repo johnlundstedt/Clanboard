@@ -21,6 +21,7 @@
 // speak the same wrangler config: d1=CLANBOARD, r2=UPLOADS.
 
 import { Hono } from "hono";
+import { eq } from "drizzle-orm";
 import { drizzle as drizzleFromD1 } from "drizzle-orm/d1";
 import type { D1Database, R2Bucket, ScheduledController, Fetcher } from "@cloudflare/workers-types";
 import {
@@ -29,16 +30,22 @@ import {
   type MigratableDatabase,
 } from "./core/migrations.js";
 import { D1_SCHEMA } from "./db/d1-schema.js";
+import { applyDemoReset } from "./core/demo-reset.js";
 import { initStorage, storage } from "./web/storage.js";
 import { createR2Storage } from "./core/storage-r2.js";
-import { createSecurity, toAuthRow } from "./web/helpers.js";
-import { hasValidSession } from "./web/landing.js";
+import { isPhotoKeyForClan } from "./core/storage.js";
+import { createSecurity, getScope, toAuthRow } from "./web/helpers.js";
+import { legacyAppRedirect } from "./web/legacy-redirects.js";
 import { initSecurity } from "./web/security.js";
 import { changeLog } from "./core/changes.js";
-import { initContainerDb, containerDb } from "./core/container-db.js";
+import { getConfig, initConfig } from "./core/config.js";
+import { ensureTenantSchema, preflightEmailIdentity } from "./core/tenant-migration.js";
+import { ensureOperatorBootstrap } from "./core/operators.js";
+import { getContainerDb, initContainerDb } from "./core/container-db.js";
 import { hashPassword, memberEnabledModules, publicUser } from "./core/auth.js";
 import { initEmailConfig } from "./core/email.js";
-import { initCalendarConfig, runSyncAll } from "./core/calendar.js";
+import { initCalendarConfig } from "./core/calendar.js";
+import { configureModeration, moderationEnabledFromEnv } from "./core/moderation.js";
 import { users } from "./schema.js";
 import {
   registerModule,
@@ -48,12 +55,17 @@ import {
   runModuleJobs,
 } from "./modules/registry.js";
 import authModule from "./modules/auth/index.js";
+import operatorModule from "./modules/operator/index.js";
 import listsModule from "./modules/lists/index.js";
 import tasksModule from "./modules/tasks/index.js";
 import mealPlanModule from "./modules/mealplan/index.js";
 import calendarModule from "./modules/calendar/index.js";
 import dashboardModule from "./modules/dashboard/index.js";
+import onboardingModule from "./modules/onboarding/index.js";
 import adminModule from "./modules/admin/index.js";
+import moderationModule from "./modules/moderation/index.js";
+import moderationPublicModule from "./modules/moderation-public/index.js";
+import moderationPolicyModule from "./modules/moderation-policy/index.js";
 
 export interface Env {
   CLANBOARD: D1Database;
@@ -61,10 +73,44 @@ export interface Env {
   // Static assets (client/dist); wrangler.toml [assets] binding.
   ASSETS: Fetcher;
   SESSION_SECRET: string;
+  SITE_URL?: string;
+  DEMO_MODE?: string;
+  DEMO_RESET_ENABLED?: string;
+  DEMO_RESET_CRON?: string;
   ADMIN_NAME?: string;
   ADMIN_PASSWORD?: string;
+  ADMIN_EMAIL?: string;
   RESEND_API_KEY?: string;
   GOOGLE_API_KEY?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_PRICE_MONTHLY?: string;
+  STRIPE_PRICE_YEARLY?: string;
+  OPERATOR_USERNAME?: string;
+  OPERATOR_SECRET?: string;
+  OPERATOR_PASSWORD?: string;
+  INSTANCE_OPERATOR_SECRET?: string;
+  TRIAL_DAYS?: string;
+  DELETION_GRACE_DAYS?: string;
+  MODERATION_ENABLED?: string;
+  SOCIAL_GOOGLE_CLIENT_ID?: string;
+  SOCIAL_GOOGLE_CLIENT_SECRET?: string;
+  SOCIAL_GOOGLE_CALLBACK_URL?: string;
+  SOCIAL_GOOGLE_ISSUER?: string;
+  SOCIAL_GOOGLE_AUTHORIZATION_URL?: string;
+  SOCIAL_GOOGLE_TOKEN_URL?: string;
+  SOCIAL_GOOGLE_JWKS_URL?: string;
+  SOCIAL_MICROSOFT_CLIENT_ID?: string;
+  SOCIAL_MICROSOFT_CLIENT_SECRET?: string;
+  SOCIAL_MICROSOFT_CALLBACK_URL?: string;
+  SOCIAL_MICROSOFT_AUTHORITY?: string;
+  SOCIAL_MICROSOFT_ISSUER?: string;
+  SOCIAL_MICROSOFT_AUTHORIZATION_URL?: string;
+  SOCIAL_MICROSOFT_TOKEN_URL?: string;
+  SOCIAL_MICROSOFT_JWKS_URL?: string;
+  QUOTA_MEMBERS?: string;
+  QUOTA_CALENDARS?: string;
+  QUOTA_UPLOAD_BYTES?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -163,14 +209,17 @@ async function ensureAdmin(env: Env): Promise<void> {
 
   const name = env.ADMIN_NAME || "Admin";
   const password = env.ADMIN_PASSWORD || randomPassword();
-  await env.CLANBOARD.prepare("INSERT INTO users (name, is_admin, password_hash) VALUES (?, 1, ?)")
-    .bind(name, hashPassword(password))
+  const email = getConfig().defaultClan.adminEmail;
+  await env.CLANBOARD.prepare(
+    "INSERT INTO users (name, email, login_enabled, is_admin, password_hash) VALUES (?, ?, 1, 1, ?)"
+  )
+    .bind(name, email, hashPassword(password))
     .run();
 
   if (env.ADMIN_PASSWORD) {
-    console.log(`[bootstrap] created initial admin "${name}" — sign in with the ADMIN_PASSWORD secret`);
+    console.log(`[bootstrap] created initial admin "${name}" (${email}) — sign in with the ADMIN_PASSWORD secret`);
   } else {
-    console.log(`[bootstrap] created initial admin "${name}" with a generated temporary password: ${password}`);
+    console.log(`[bootstrap] created initial admin "${name}" (${email}) with a generated temporary password: ${password}`);
     console.log("[bootstrap] set the ADMIN_PASSWORD secret next time for a password you already know");
   }
 }
@@ -181,20 +230,25 @@ let app: Hono | null = null;
 async function ensureApp(env: Env): Promise<void> {
   if (ready) return ready;
   const boot = (async () => {
+    initConfig(env);
+    configureModeration({ enabled: moderationEnabledFromEnv(env.MODERATION_ENABLED) });
+
     // Apply the drizzle SQL to D1 the same way the suite and the container do:
     // one statement at a time, idempotently (D1 persists between cold starts,
     // so plain CREATE TABLE would explode the second time it ran).
     const migratable = d1Raw(env.CLANBOARD);
+    await preflightEmailIdentity(migratable);
     await applyMigrationStatements(migratable, migrationStatementsFromText(D1_SCHEMA), {
       idempotent: true,
     });
+    await ensureTenantSchema(migratable);
 
     initStorage(createR2Storage(env.UPLOADS));
 
     const db = drizzleFromD1(env.CLANBOARD);
     initContainerDb(db);
 
-    const secret = env.SESSION_SECRET || "clanboard-worker-session-secret-change-me";
+    const secret = getConfig().session.secret;
     const security = createSecurity(db, secret, true);
     initSecurity(security);
 
@@ -210,9 +264,14 @@ async function ensureApp(env: Env): Promise<void> {
     registerModule(mealPlanModule);
     registerModule(calendarModule);
     registerModule(dashboardModule);
+    registerModule(onboardingModule);
     registerModule(adminModule);
+    registerModule(moderationModule);
+    registerModule(moderationPublicModule);
+    registerModule(moderationPolicyModule);
 
     await initModules(db, migratable);
+    await ensureOperatorBootstrap(db);
 
     const ctx = new Hono();
 
@@ -223,27 +282,37 @@ async function ensureApp(env: Env): Promise<void> {
       const sinceRaw = c.req.query("since");
       const epochRaw = c.req.query("epoch");
       return c.json(
-        changeLog.snapshot({
-          since: sinceRaw === undefined ? undefined : Number(sinceRaw),
-          sinceEpoch: epochRaw === undefined ? undefined : Number(epochRaw),
-        })
+        changeLog.snapshot(
+          {
+            since: sinceRaw === undefined ? undefined : Number(sinceRaw),
+            sinceEpoch: epochRaw === undefined ? undefined : Number(epochRaw),
+          },
+          getScope(c).clanId
+        )
       );
     });
 
     // Module list for the app shell (enabled state read live via the DbClient).
-    ctx.get("/api/modules", async (c) => c.json(await listModulesStatus()));
+    ctx.get("/api/modules", async (c) =>
+      c.json(await listModulesStatus((await security.scope(c))?.clanId ?? 1))
+    );
 
     // Household member list (wall display + pickers), each with resolved module
     // access — portable twin of the container's /api/members.
     ctx.get("/api/members", security.authenticated, async (c) => {
-      const rows = await db.select().from(users).orderBy(users.id).all();
+      const rows = await db
+        .select()
+        .from(users)
+        .where(eq(users.clanId, getScope(c).clanId))
+        .orderBy(users.id)
+        .all();
       const out: Array<Record<string, unknown>> = [];
       for (const row of rows) {
         const u = toAuthRow(row as unknown as Record<string, unknown>);
         if (!u) continue;
         out.push({
           ...(publicUser(u) ?? {}),
-          enabled_modules: await memberEnabledModules(db, u),
+          enabled_modules: await memberEnabledModules(db, u, getScope(c).clanId),
         });
       }
       return c.json(out);
@@ -251,8 +320,16 @@ async function ensureApp(env: Env): Promise<void> {
 
     // Serve uploaded member photos out of R2. Keys are server-generated, but
     // paths are treated as untrusted anyway.
-    ctx.get("/uploads/*", async (c) => {
-      const key = decodeURIComponent(c.req.path.slice("/uploads/".length));
+    ctx.get("/uploads/*", security.authenticated, async (c) => {
+      let key: string;
+      try {
+        key = decodeURIComponent(c.req.path.slice("/uploads/".length));
+      } catch {
+        return new Response("Not found", { status: 404 });
+      }
+      if (!isPhotoKeyForClan(key, getScope(c).clanId)) {
+        return new Response("Not found", { status: 404 });
+      }
       const file = await storage().get(key);
       if (!file) return new Response("Not found", { status: 404 });
       return new Response(file.bytes, {
@@ -265,10 +342,11 @@ async function ensureApp(env: Env): Promise<void> {
     // mountModules (Hono keeps the first-registered route, exactly like the
     // container entry does).
     ctx.route("/api/auth", authModule.app);
+    ctx.route("/api/operator", operatorModule.app);
 
     mountModules(ctx, {
       authenticated: security.authenticated,
-      guards: { admin: security.requireAdmin },
+      guards: { admin: security.requireAdmin, "moderation-policy": security.requireAdmin },
     });
 
     app = ctx;
@@ -286,29 +364,41 @@ async function ensureApp(env: Env): Promise<void> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    // "/" runs the Worker first (wrangler.toml run_worker_first): signed-out
-    // visitors get the marketing homepage; signed-in ones fall through to the
-    // app shell. Checked before ensureApp so the homepage never waits on boot.
-    // ASSETS.fetch bypasses run_worker_first, so "/" here is the app's
-    // index.html; "/home" is home.html (asset html_handling drops ".html").
+    // "/" runs the Worker first (wrangler.toml run_worker_first) so it can
+    // serve the marketing homepage: ASSETS.fetch bypasses run_worker_first, so
+    // "/" there would be the app shell (index.html), while "/home" is
+    // home.html (asset html_handling drops ".html"). Every visitor gets the
+    // same page; the app itself lives under /app. Former top-level app paths
+    // (also in run_worker_first) redirect permanently into /app. Both are
+    // handled before ensureApp so they never wait on boot.
     const url = new URL(request.url);
-    if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
-      const target = (await hasValidSession(request.headers.get("Cookie"), env.SESSION_SECRET)) ? "/" : "/home";
-      return env.ASSETS.fetch(new URL(target, url).toString()) as unknown as Response;
+    initConfig(env);
+    const isRead = request.method === "GET" || request.method === "HEAD";
+    if (url.pathname === "/" && isRead) {
+      return env.ASSETS.fetch(new URL("/home", url).toString()) as unknown as Response;
+    }
+    const legacyTarget = isRead ? legacyAppRedirect(url.pathname, url.search) : null;
+    if (legacyTarget) {
+      return Response.redirect(new URL(legacyTarget, url).toString(), 301);
+    }
+    if (url.pathname.startsWith("/c/") && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response("Not found", { status: 404 });
     }
     await ensureApp(env);
     return app!.fetch(request, env);
   },
 
   // Cron-triggered background work. The container runs module jobs on in-proc
-  // timers; here they run on a schedule instead via runModuleJobs (this cron is
-  // 15-minutely, so the tasks list's 30-min materialize just runs more often,
-  // and the lists module's hourly auto-delete runs fine too). Calendar sync
-  // stays explicit; it's the one job without a module-jobs entry. Guards as a
-  // no-op while there are no calendar connections.
+  // timers; here they run on a schedule instead via runModuleJobs. The demo
+  // environment adds a six-hour cron that restores the seeded baseline; the
+  // frequent schedule continues module jobs, including calendar sync.
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    const config = initConfig(env);
+    const isDemoReset =
+      config.demoMode && config.demoResetEnabled && config.demoResetCron === controller.cron;
     await ensureApp(env);
-    await Promise.all([runSyncAll(containerDb), runModuleJobs()]);
+    if (isDemoReset) await applyDemoReset(env.CLANBOARD);
+    else await runModuleJobs();
     controller.noRetry();
   },
 };

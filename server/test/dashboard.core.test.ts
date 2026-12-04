@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as s from "../src/schema.js";
 import * as dashboard from "../src/core/dashboard.js";
+import * as holidays from "../src/core/holidays.js";
+import { setSetting } from "../src/core/db.js";
 import { addDays, todayStr } from "../src/modules/tasks/recurrence.js";
 import {
   closeD1,
@@ -132,6 +134,147 @@ for (const backend of backends) {
         expect(births[0].days_until).toBeLessThanOrEqual(births[1].days_until);
         expect(births[0].turning_age).toBe(y > 2015 ? y - 2015 : 0);
         expect(births[0].date).toBe(today);
+      });
+    });
+
+    describe("holidays", () => {
+      it("lists, updates, and deletes admin-defined holidays", async () => {
+        const created = await holidays.createHoliday(db.db, {
+          name: "Christmas",
+          date: "2026-12-25",
+          recurring: true,
+        });
+        expect(created.name).toBe("Christmas");
+        expect(created.date).toBe("2026-12-25");
+        expect(created.recurring).toBe(1);
+        expect(created.icon).toBe("tree-pine");
+
+        const updated = await holidays.updateHoliday(db.db, created.id, {
+          name: "Christmas Day",
+          recurring: false,
+        });
+        expect(updated.name).toBe("Christmas Day");
+        expect(updated.recurring).toBe(0);
+        expect(updated.date).toBe("2026-12-25");
+        expect(updated.icon).toBe("tree-pine");
+
+        expect((await holidays.listHolidays(db.db)).map((h) => h.name)).toEqual(["Christmas Day"]);
+
+        await holidays.deleteHoliday(db.db, created.id);
+        expect(await holidays.listHolidays(db.db)).toEqual([]);
+      });
+
+      it("rejects a missing name or an invalid date", async () => {
+        await expect(
+          holidays.createHoliday(db.db, { name: "", date: "2026-12-25" })
+        ).rejects.toThrow();
+        await expect(
+          holidays.createHoliday(db.db, { name: "Fake", date: "2026-02-30" })
+        ).rejects.toThrow();
+      });
+
+      it("suggests icons from the name and keeps an explicit choice", async () => {
+        const halloween = await holidays.createHoliday(db.db, {
+          name: "Halloween",
+          date: "2026-10-31",
+        });
+        expect(halloween.icon).toBe("ghost");
+
+        const custom = await holidays.createHoliday(db.db, {
+          name: "Family Day",
+          date: "2026-02-16",
+          icon: "heart",
+        });
+        expect(custom.icon).toBe("heart");
+
+        const cleared = await holidays.updateHoliday(db.db, custom.id, { icon: null });
+        expect(cleared.icon).toBe("party-popper");
+      });
+
+      it("uses the configured look-ahead window on the dashboard", async () => {
+        const today = todayStr();
+        await holidays.createHoliday(db.db, {
+          name: "Far Away",
+          date: addDays(today, 60),
+          recurring: false,
+        });
+
+        await setSetting(db.db, "holiday_lookahead_days", "90");
+        let result = await dashboard.getDashboard(db.db);
+        expect(result.upcomingHolidays.map((h) => h.name)).toContain("Far Away");
+
+        await setSetting(db.db, "holiday_lookahead_days", "30");
+        result = await dashboard.getDashboard(db.db);
+        expect(result.upcomingHolidays.map((h) => h.name)).not.toContain("Far Away");
+
+        // No setting falls back to the 45-day default, so 60 days out is hidden.
+        await setSetting(db.db, "holiday_lookahead_days", null);
+        result = await dashboard.getDashboard(db.db);
+        expect(result.upcomingHolidays.map((h) => h.name)).not.toContain("Far Away");
+      });
+
+      it("counts down recurring holidays by month/day and rolls past one-offs off", async () => {
+        const today = todayStr();
+        const tomorrow = addDays(today, 1);
+        const past = addDays(today, -1);
+
+        const todayHoliday = await holidays.createHoliday(db.db, {
+          name: "Today Holiday",
+          // A year far in the past proves only the month/day is used.
+          date: `2000-${today.slice(5)}`,
+          recurring: true,
+        });
+        const tomorrowHoliday = await holidays.createHoliday(db.db, {
+          name: "Tomorrow Holiday",
+          date: `2000-${tomorrow.slice(5)}`,
+          recurring: true,
+        });
+        await holidays.createHoliday(db.db, {
+          name: "Past One-off",
+          date: past,
+          recurring: false,
+        });
+
+        const upcoming = await holidays.holidaysInWindow(db.db, 30);
+        expect(upcoming.map((h) => h.name)).toEqual(["Today Holiday", "Tomorrow Holiday"]);
+        expect(upcoming[0].id).toBe(todayHoliday.id);
+        expect(upcoming[0].days_until).toBe(0);
+        expect(upcoming[0].date).toBe(today);
+        expect(upcoming[1].id).toBe(tomorrowHoliday.id);
+        expect(upcoming[1].days_until).toBe(1);
+        expect(upcoming[1].date).toBe(tomorrow);
+      });
+
+      it("includes a future one-off and excludes it once the window is smaller", async () => {
+        const today = todayStr();
+        await holidays.createHoliday(db.db, {
+          name: "Trip",
+          date: addDays(today, 10),
+          recurring: false,
+        });
+
+        const near = await holidays.holidaysInWindow(db.db, 30);
+        expect(near.map((h) => h.name)).toEqual(["Trip"]);
+        expect(near[0].days_until).toBe(10);
+
+        const tooSoon = await holidays.holidaysInWindow(db.db, 5);
+        expect(tooSoon).toEqual([]);
+      });
+
+      it("surfaces holidays in the dashboard payload", async () => {
+        const today = todayStr();
+        await seedUser(db, { name: "No Due Date" });
+        await holidays.createHoliday(db.db, {
+          name: "Today Holiday",
+          date: `2000-${today.slice(5)}`,
+          recurring: true,
+        });
+
+        const result = await dashboard.getDashboard(db.db);
+        expect(result.upcomingHolidays).toHaveLength(1);
+        expect(result.upcomingHolidays[0].name).toBe("Today Holiday");
+        expect(result.upcomingHolidays[0].days_until).toBe(0);
+        expect(result.upcomingHolidays[0].icon).toBe("party-popper");
       });
     });
 

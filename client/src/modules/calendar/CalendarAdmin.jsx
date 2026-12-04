@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import {
   getCalendarConnections, createCalendarConnection, updateCalendarConnection, deleteCalendarConnection, syncCalendar,
 } from "../../api.js";
+import FieldError from "../../components/FieldError.jsx";
+import { isModerationError } from "../../moderation.js";
+import { useModerationField } from "../../useModeration.js";
 
 const COLORS = ["", "#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#dc2626", "#0d9488", "#ca8a04"];
 
@@ -121,11 +124,13 @@ function CalendarForm({ initial, onCancel, onSaved }) {
   const [color, setColor] = useState(initial?.color ?? "");
   const [enabled, setEnabled] = useState(initial ? !!initial.enabled : true);
   const [error, setError] = useState("");
+  const labelModeration = useModerationField("label");
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!calendarId.trim()) return;
     try {
+      await labelModeration.check(label);
       const payload = {
         label: label.trim() || null,
         calendar_id: calendarId.trim(),
@@ -138,7 +143,8 @@ function CalendarForm({ initial, onCancel, onSaved }) {
       onCancel();
       onSaved();
     } catch (err) {
-      setError(err.message);
+      labelModeration.capture(err);
+      if (!isModerationError(err)) setError(err.message);
     }
   }
 
@@ -155,9 +161,16 @@ function CalendarForm({ initial, onCancel, onSaved }) {
       <h3 style={{ margin: 0 }}>{initial ? `Edit ${initial.label || initial.calendar_id}` : "Add calendar"}</h3>
 
       <div className="row wrap">
-        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (e.g. Kids)" style={{ flex: 1, minWidth: 120 }} />
+        <input
+          value={label}
+          onChange={(e) => { setLabel(e.target.value); labelModeration.setError(""); }}
+          onBlur={() => labelModeration.check(label).catch(() => {})}
+          placeholder="Label (e.g. Kids)"
+          style={{ flex: 1, minWidth: 120 }}
+        />
         <input value={calendarId} onChange={(e) => setCalendarId(e.target.value)} placeholder="Google calendar ID or share link" style={{ flex: 2, minWidth: 200 }} required />
       </div>
+      <FieldError message={labelModeration.error} />
 
       <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Google API key (blank = use the GOOGLE_API_KEY deployment config)" style={{ width: "100%" }} />
 

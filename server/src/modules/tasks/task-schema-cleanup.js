@@ -18,6 +18,7 @@ export async function ensureTaskSchemaCleanup(db) {
       PRAGMA foreign_keys = OFF;
       CREATE TABLE __new_tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        clan_id INTEGER NOT NULL DEFAULT 1 REFERENCES clans(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
         description TEXT,
         category_id INTEGER REFERENCES task_categories(id) ON DELETE SET NULL,
@@ -37,10 +38,10 @@ export async function ensureTaskSchemaCleanup(db) {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
       INSERT INTO __new_tasks
-        (id, name, description, category_id, due_at, requires_adult_review, completed_at, reviewed_at,
+        (id, clan_id, name, description, category_id, due_at, requires_adult_review, completed_at, reviewed_at,
          recurrence_type, recurrence_interval, recurrence_period, recurrence_days_of_week,
          recurrence_start_date, recurrence_end_date, recurrence_count, due_time, icon, created_at)
-        SELECT id, name, description, category_id, due_at, requires_adult_review, completed_at, reviewed_at,
+        SELECT id, COALESCE(clan_id, 1), name, description, category_id, due_at, requires_adult_review, completed_at, reviewed_at,
          recurrence_type, recurrence_interval, recurrence_period, recurrence_days_of_week,
          recurrence_start_date, recurrence_end_date, recurrence_count, due_time, icon, created_at
         FROM tasks;

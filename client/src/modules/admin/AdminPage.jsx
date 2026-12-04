@@ -1,11 +1,15 @@
 import { useState } from "react";
-import { SlidersHorizontal, ListChecks, ShoppingCart, UserCog, Users, Calendar } from "lucide-react";
+import { SlidersHorizontal, ListChecks, ShoppingCart, UserCog, Users, Calendar, PartyPopper, History, Monitor, Shield } from "lucide-react";
 import BasicSettingsPanel from "./BasicSettingsPanel.jsx";
+import HolidaysPanel from "./HolidaysPanel.jsx";
 import TasksAdminPanel from "./TasksAdminPanel.jsx";
 import ListsAdminPanel from "./ListsAdminPanel.jsx";
 import RolesPanel from "./RolesPanel.jsx";
 import MembersPanel from "./MembersPanel.jsx";
+import AuditPanel from "./AuditPanel.jsx";
+import WallDevicesPanel from "./WallDevicesPanel.jsx";
 import CalendarAdmin from "../calendar/CalendarAdmin.jsx";
+import ModerationPolicyPanel from "./ModerationPolicyPanel.jsx";
 
 const SECTIONS = [
   {
@@ -14,6 +18,13 @@ const SECTIONS = [
     icon: SlidersHorizontal,
     desc: "Clan name, weather units, module toggles, and weather location.",
     component: BasicSettingsPanel,
+  },
+  {
+    key: "holidays",
+    label: "Holidays",
+    icon: PartyPopper,
+    desc: "Define holidays shown with a countdown on the dashboard.",
+    component: HolidaysPanel,
   },
   {
     key: "tasks",
@@ -44,16 +55,37 @@ const SECTIONS = [
     component: MembersPanel,
   },
   {
+    key: "wall",
+    label: "Wall displays",
+    icon: Monitor,
+    desc: "Add, pair, rename, regenerate, and revoke wall displays.",
+    component: WallDevicesPanel,
+  },
+  {
     key: "calendar",
     label: "Calendar",
     icon: Calendar,
     desc: "Google Calendar connections (read-only, synced in).",
     component: CalendarAdmin,
   },
+  {
+    key: "audit",
+    label: "Audit",
+    icon: History,
+    desc: "Read-only log of sensitive changes in this clan.",
+    component: AuditPanel,
+  },
+  {
+    key: "moderation",
+    label: "Language policy",
+    icon: Shield,
+    desc: "Allow terms and extra blocked terms for this clan.",
+    component: ModerationPolicyPanel,
+  },
 ];
 
-export default function AdminPage({ onSaved }) {
-  const [section, setSection] = useState(null);
+export default function AdminPage({ onSaved, initialSection = null }) {
+  const [section, setSection] = useState(initialSection);
 
   if (section) {
     const meta = SECTIONS.find((s) => s.key === section);

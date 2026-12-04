@@ -86,10 +86,21 @@ export function parsePhotoDataUrl(dataUrl: unknown): ParsedPhoto {
   return { mime, ext, bytes };
 }
 
-// Storage key from the origin `name` hint + extension, e.g. "1726-john.jpg".
-export function photoKey(name: unknown, ext: string): string {
-  const slug =
+// Storage key from the owning clan + origin `name` hint + extension,
+// e.g. "clan/2/1726-john.jpg". The prefix is the tenant boundary enforced by
+// the upload-serving routes.
+export function photoKey(clanId: number, name: unknown, ext: string): string {
+  if (!Number.isInteger(clanId) || clanId <= 0) throw badRequest("Invalid clan id");
+  const hint =
     String(name || "photo").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") ||
     "photo";
-  return `${Date.now()}-${slug}.${ext}`;
+  return `clan/${clanId}/${Date.now()}-${hint}.${ext}`;
+}
+
+export function isPhotoKeyForClan(key: string, clanId: number): boolean {
+  if (!Number.isInteger(clanId) || clanId <= 0) return false;
+  const prefix = `clan/${clanId}/`;
+  if (!key.startsWith(prefix)) return false;
+  const remainder = key.slice(prefix.length);
+  return !!remainder && !remainder.includes("/") && !remainder.includes("\\") && !remainder.includes("..");
 }

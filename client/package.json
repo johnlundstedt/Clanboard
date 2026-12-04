@@ -4,10 +4,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "npm run test:routes && npm run test:api && npm run test:social && npm run test:social-signup && npm run test:profile && npm run test:onboarding && npm run test:status && npm run test:moderation && npm run test:read-aloud && npm run test:config-docs",
+    "test:routes": "node scripts/check-routes.mjs",
+    "test:api": "node scripts/check-api-session.mjs",
+    "test:social": "node scripts/check-social-signin.mjs",
+    "test:social-signup": "node scripts/check-social-signup.mjs",
+    "test:profile": "node scripts/check-profile-security.mjs",
+    "test:onboarding": "node scripts/check-onboarding.mjs",
+    "test:status": "node scripts/check-status.mjs",
+    "test:moderation": "node scripts/check-moderation.mjs",
+    "test:read-aloud": "node scripts/check-read-aloud.mjs",
+    "test:config-docs": "node scripts/check-config-docs.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.48.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

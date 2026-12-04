@@ -6,6 +6,7 @@ import { addDays, localDayStr, todayStr } from "../modules/tasks/recurrence.js";
 import { HttpError, badRequest } from "./errors.js";
 import { mapTaskRow, materializeTaskOccurrences } from "./tasks.js";
 import { getEvents } from "./calendar.js";
+import { holidaysInWindow, holidayLookaheadDays } from "./holidays.js";
 
 // WMO weather codes -> [label, emoji] (same mapping the old handler used).
 export const WMO_CODES: Record<number, [string, string]> = {
@@ -220,25 +221,29 @@ export async function reverseGeocode(lat: unknown, lon: unknown) {
   }
 }
 
-export async function weatherSettings(db: DbClient) {
+export async function weatherSettings(db: DbClient, clanId = 1) {
   return {
-    latitude: await getSetting(db, "latitude"),
-    longitude: await getSetting(db, "longitude"),
-    weather_location: await getSetting(db, "weather_location"),
-    weather_units: (await getSetting(db, "weather_units")) || "metric",
+    latitude: await getSetting(db, "latitude", clanId),
+    longitude: await getSetting(db, "longitude", clanId),
+    weather_location: await getSetting(db, "weather_location", clanId),
+    weather_units: (await getSetting(db, "weather_units", clanId)) || "metric",
   };
 }
 
-export async function updateWeatherSettings(db: DbClient, body: Record<string, unknown>) {
+export async function updateWeatherSettings(
+  db: DbClient,
+  body: Record<string, unknown>,
+  clanId = 1
+) {
   const { latitude, longitude, weather_location, weather_units } = body;
-  if (latitude) await setSetting(db, "latitude", String(latitude));
-  if (longitude) await setSetting(db, "longitude", String(longitude));
-  if (weather_location !== undefined) await setSetting(db, "weather_location", String(weather_location));
+  if (latitude) await setSetting(db, "latitude", String(latitude), clanId);
+  if (longitude) await setSetting(db, "longitude", String(longitude), clanId);
+  if (weather_location !== undefined) await setSetting(db, "weather_location", String(weather_location), clanId);
   if (weather_units !== undefined) {
     const units = ["imperial", "metric", "both"].includes(String(weather_units))
       ? String(weather_units)
       : "metric";
-    await setSetting(db, "weather_units", units);
+    await setSetting(db, "weather_units", units, clanId);
   }
   return { ok: true };
 }
@@ -250,12 +255,21 @@ interface BirthdayWire {
   turning_age: number;
 }
 
-export async function birthsInWindow(db: DbClient, daysAhead: number, timezone?: string): Promise<BirthdayWire[]> {
+export async function birthsInWindow(
+  db: DbClient,
+  daysAhead: number,
+  timezone?: string,
+  clanId = 1
+): Promise<BirthdayWire[]> {
   const today = todayStr(timezone);
   const todayMMDD = today.slice(5);
   const nowYear = Number(today.slice(0, 4));
 
-  const usersRows = await db.select({ name: users.name, birthday: users.birthday }).from(users).all();
+  const usersRows = await db
+    .select({ name: users.name, birthday: users.birthday })
+    .from(users)
+    .where(eq(users.clanId, clanId))
+    .all();
   const list: BirthdayWire[] = [];
   for (const u of usersRows) {
     if (!u.birthday) continue;
@@ -292,12 +306,13 @@ interface ChildRowWire {
 export async function childTodayRows(
   db: DbClient,
   userIds: number[] | null = null,
-  timezone?: string
+  timezone?: string,
+  clanId = 1
 ): Promise<ChildRowWire[]> {
   const today = todayStr(timezone);
   const usersPromise = userIds
-    ? db.select().from(users).where(inArray(users.id, userIds)).all()
-    : db.select().from(users).orderBy(asc(users.id)).all();
+    ? db.select().from(users).where(and(eq(users.clanId, clanId), inArray(users.id, userIds))).all()
+    : db.select().from(users).where(eq(users.clanId, clanId)).orderBy(asc(users.id)).all();
   const children = await usersPromise;
   const childIds = children.map((c) => c.id);
   if (!childIds.length) return [];
@@ -311,13 +326,21 @@ export async function childTodayRows(
   const rows = await db
     .select({ task: tasks, occurrence: taskOccurrences, userId: taskAssignees.userId })
     .from(taskAssignees)
-    .innerJoin(tasks, eq(taskAssignees.taskId, tasks.id))
+    .innerJoin(
+      tasks,
+      and(eq(taskAssignees.taskId, tasks.id), eq(tasks.clanId, clanId))
+    )
     .leftJoin(
       taskOccurrences,
-      and(eq(taskOccurrences.taskId, tasks.id), eq(taskOccurrences.occurrenceDate, today))
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, tasks.id),
+        eq(taskOccurrences.occurrenceDate, today)
+      )
     )
     .where(
       and(
+        eq(taskAssignees.clanId, clanId),
         inArray(taskAssignees.userId, childIds),
         or(
           and(
@@ -379,15 +402,31 @@ export async function childTodayRows(
   const completedRows = await db
     .select({ userId: taskAssignees.userId, completedAt: tasks.completedAt })
     .from(taskAssignees)
-    .innerJoin(tasks, eq(taskAssignees.taskId, tasks.id))
-    .where(and(inArray(taskAssignees.userId, childIds), isNotNull(tasks.completedAt)))
+    .innerJoin(
+      tasks,
+      and(eq(taskAssignees.taskId, tasks.id), eq(tasks.clanId, clanId))
+    )
+    .where(
+      and(
+        eq(taskAssignees.clanId, clanId),
+        inArray(taskAssignees.userId, childIds),
+        isNotNull(tasks.completedAt)
+      )
+    )
     .all();
   const occurredByUser = await db
     .select({ userId: taskAssignees.userId, c: sql<number>`count(*)` })
     .from(taskAssignees)
-    .innerJoin(taskOccurrences, eq(taskOccurrences.taskId, taskAssignees.taskId))
+    .innerJoin(
+      taskOccurrences,
+      and(
+        eq(taskOccurrences.clanId, clanId),
+        eq(taskOccurrences.taskId, taskAssignees.taskId)
+      )
+    )
     .where(
       and(
+        eq(taskAssignees.clanId, clanId),
         inArray(taskAssignees.userId, childIds),
         eq(taskOccurrences.occurrenceDate, today),
         isNotNull(taskOccurrences.completedAt)
@@ -422,11 +461,17 @@ export const SCHEDULE_DAYS = 7;
 // instant for timed events but a plain local date for all-day ones. Reading the
 // local dates as UTC and padding a day on each side covers every viewer offset
 // (UTC-12 … UTC+14), and the local_date filter then trims that padding back off.
-export async function scheduleEvents(db: DbClient, from: string, days = SCHEDULE_DAYS, timezone?: string) {
+export async function scheduleEvents(
+  db: DbClient,
+  from: string,
+  days = SCHEDULE_DAYS,
+  timezone?: string,
+  clanId = 1
+) {
   const lastDate = addDays(from, Math.max(days, 1) - 1);
   const start = new Date(`${addDays(from, -1)}T00:00:00Z`).toISOString();
   const end = new Date(`${addDays(lastDate, 2)}T00:00:00Z`).toISOString();
-  const events = (await getEvents(db, start, end, timezone)).filter(
+  const events = (await getEvents(db, start, end, timezone, clanId)).filter(
     (e) => e.local_date != null && e.local_date >= from && e.local_date <= lastDate
   );
   return events.sort(
@@ -442,14 +487,18 @@ export async function scheduleEvents(db: DbClient, from: string, days = SCHEDULE
 // Household dashboard: weather, birthdays, per-member task rows, unassigned
 // tasks, today's meals, and the coming week's schedule. `user_id` narrows to a
 // single member (wall display).
-export async function getDashboard(db: DbClient, opts: { user_id?: string | number; timezone?: string } = {}) {
-  const lat = await getSetting(db, "latitude");
-  const lon = await getSetting(db, "longitude");
-  const units = (await getSetting(db, "weather_units")) || "metric";
+export async function getDashboard(
+  db: DbClient,
+  opts: { user_id?: string | number; timezone?: string } = {},
+  clanId = 1
+) {
+  const lat = await getSetting(db, "latitude", clanId);
+  const lon = await getSetting(db, "longitude", clanId);
+  const units = (await getSetting(db, "weather_units", clanId)) || "metric";
 
   // Keep recurring-task instances materialized and completed rows rolled, so
   // the per-member queries below read a consistent, up-to-date schedule.
-  await materializeTaskOccurrences(db, { timezone: opts.timezone });
+  await materializeTaskOccurrences(db, { timezone: opts.timezone, clanId });
 
   let weather = null;
   if (lat && lon) {
@@ -461,13 +510,25 @@ export async function getDashboard(db: DbClient, opts: { user_id?: string | numb
     }
   }
 
-  const upcomingBirthdays = await birthsInWindow(db, 30, opts.timezone);
+  const upcomingBirthdays = await birthsInWindow(db, 30, opts.timezone, clanId);
+  const upcomingHolidays = await holidaysInWindow(
+    db,
+    await holidayLookaheadDays(db, clanId),
+    opts.timezone,
+    clanId
+  );
 
   const userId = opts.user_id ? Number(opts.user_id) : null;
-  const member = userId ? await db.select().from(users).where(eq(users.id, userId)).get() : null;
+  const member = userId
+    ? await db
+        .select()
+        .from(users)
+        .where(and(eq(users.id, userId), eq(users.clanId, clanId)))
+        .get()
+    : null;
   const children = member
-    ? await childTodayRows(db, [member.id], opts.timezone)
-    : await childTodayRows(db, null, opts.timezone);
+    ? await childTodayRows(db, [member.id], opts.timezone, clanId)
+    : await childTodayRows(db, null, opts.timezone, clanId);
 
   let unassigned: ReturnType<typeof mapTaskRow>[] = [];
   if (!member) {
@@ -476,8 +537,14 @@ export async function getDashboard(db: DbClient, opts: { user_id?: string | numb
       .from(tasks)
       .where(
         and(
+          eq(tasks.clanId, clanId),
           isNull(tasks.completedAt),
-          notExists(db.select({ one: sql`1` }).from(taskAssignees).where(eq(taskAssignees.taskId, tasks.id)))
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(taskAssignees)
+              .where(and(eq(taskAssignees.clanId, clanId), eq(taskAssignees.taskId, tasks.id)))
+          )
         )
       )
       .orderBy(sql`substr(${tasks.dueAt}, 1, 10) IS NULL, ${tasks.dueAt}, ${tasks.id}`)
@@ -487,11 +554,11 @@ export async function getDashboard(db: DbClient, opts: { user_id?: string | numb
 
   const todayDate = todayStr(opts.timezone);
   const todayMeals: Record<string, string | null> = {};
-  if (await isModuleEnabled(db, "meal-plan")) {
+  if (await isModuleEnabled(db, "meal-plan", clanId)) {
     const rows = await db
       .select({ mealSlot: mealPlan.mealSlot, text: mealPlan.text })
       .from(mealPlan)
-      .where(eq(mealPlan.date, todayDate))
+      .where(and(eq(mealPlan.clanId, clanId), eq(mealPlan.date, todayDate)))
       .all();
     for (const row of rows) todayMeals[row.mealSlot] = row.text as string;
   }
@@ -500,13 +567,13 @@ export async function getDashboard(db: DbClient, opts: { user_id?: string | numb
   // on/off switch like the meal plan does. Nothing to show is the common case,
   // so the absent-calendar branch stays silent rather than erroring.
   let upcomingEvents: Awaited<ReturnType<typeof scheduleEvents>> = [];
-  if (await isModuleEnabled(db, "calendar")) {
+  if (await isModuleEnabled(db, "calendar", clanId)) {
     try {
-      upcomingEvents = await scheduleEvents(db, todayDate, SCHEDULE_DAYS, opts.timezone);
+      upcomingEvents = await scheduleEvents(db, todayDate, SCHEDULE_DAYS, opts.timezone, clanId);
     } catch (err) {
       console.error("[dashboard] schedule:", err instanceof Error ? err.message : err);
     }
   }
 
-  return { date: todayDate, weather, children, upcomingBirthdays, unassigned, todayMeals, upcomingEvents };
+  return { date: todayDate, weather, children, upcomingBirthdays, upcomingHolidays, unassigned, todayMeals, upcomingEvents };
 }

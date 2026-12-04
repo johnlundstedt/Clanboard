@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Users, LogOut } from "lucide-react";
 import modules, { getClientModule } from "./modules/index.js";
 import Avatar from "./components/Avatar.jsx";
+import ClanStatusBanner from "./components/ClanStatusBanner.jsx";
 import { getModules, getMembers, getTasks, logout } from "./api.js";
 import { usePolling } from "./realtime.js";
 import useWakeLock from "./useWakeLock.js";
@@ -55,7 +56,7 @@ export default function KioskShell({ user, onLogout }) {
   // Ordered oldest (top) to youngest (bottom); no-birthday members go last.
   const sidebarMembers = useMemo(
     () => members
-      .filter((m) => !m.system_account)
+      .filter((m) => !m.system_account && !m.is_kiosk)
       .sort((a, b) => {
         if (!a.birthday && !b.birthday) return 0;
         if (!a.birthday) return 1;
@@ -172,11 +173,16 @@ export default function KioskShell({ user, onLogout }) {
           ))}
         </div>
         <span className="nav-actions">
+          <span className="nav-clan" title={`Active clan: ${user.clan_name}`}>
+            <strong>{user.clan_name}</strong>
+          </span>
           <button className="navlink" title="Log out" onClick={async () => { await logout(); onLogout(); }}>
             <LogOut size={32} />
           </button>
         </span>
       </nav>
+
+      <ClanStatusBanner status={user.clan_status} canManageBilling={false} />
 
       <div className="kiosk-body">
         <aside className="kiosk-side">

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Users, MoreVertical } from "lucide-react";
+import { Users, MoreVertical, Volume2 } from "lucide-react";
 import Avatar from "../../components/Avatar.jsx";
 import { TaskIcon } from "../../components/IconPicker.jsx";
 import TaskForm from "./TaskForm.jsx";
@@ -10,6 +10,7 @@ import {
 } from "../../api.js";
 import { usePolling } from "../../realtime.js";
 import { isFullyDone, isOutstanding, isSkippable, taskBucket, todayStr } from "./taskUtils.js";
+import { cancelTaskSpeech, isSpeechSupported, speakTask } from "../../speech.js";
 
 // Whole-day difference `later` – `earlier` for YYYY-MM-DD strings.
 function daysBetween(later, earlier) {
@@ -38,6 +39,7 @@ export default function TasksPage({ user, memberId, member, taskTarget, onTaskTa
   const [categories, setCategories] = useState([]);
   const [settings, setSettings] = useState({});
   const [viewMode, setViewMode] = useState(taskTarget?.mode || "today"); // 'today' | 'upcoming' | 'all'
+  useEffect(() => () => cancelTaskSpeech(), [viewMode]);
   // Task id whose options menu (⋮) is open, or null. One at a time, so a second
   // tap anywhere else just moves the menu.
   const [menuFor, setMenuFor] = useState(null);
@@ -87,7 +89,7 @@ export default function TasksPage({ user, memberId, member, taskTarget, onTaskTa
   // keep them out of the assignee picker, the member filter bar, and the
   // per-member due counters.
   const taskMembers = useMemo(
-    () => members.filter((m) => !m.system_account),
+    () => members.filter((m) => !m.system_account && !m.is_kiosk),
     [members]
   );
 
@@ -244,7 +246,7 @@ export default function TasksPage({ user, memberId, member, taskTarget, onTaskTa
   const title = user?.is_kiosk
     ? memberId
       ? `${member?.name || "Member"}’s Tasks`
-      : `${user.family_name || "Clanboard"} Clan’s Tasks`
+      : `${user.clan_name || "Clanboard"}’s Tasks`
     : "Tasks";
 
   // Show the assignee avatars on each task only on the whole-family view.
@@ -433,8 +435,11 @@ function TaskRow({
   const dueDate = task.due_at ? task.due_at.slice(0, 10) : null;
   const overdue = !!dueDate && dueDate < today && !task.completed_at;
   const daysOverdue = overdue ? daysBetween(today, dueDate) : 0;
-  const awaitingReview = task.completed_at && task.requires_adult_review && !task.reviewed_at;
+  const awaitingReview = !!(task.completed_at && task.requires_adult_review && !task.reviewed_at);
   const fullyDone = isFullyDone(task);
+
+  const speechSupported = isSpeechSupported();
+  useEffect(() => () => cancelTaskSpeech(task.id), [task.id]);
 
   const caps = user?.caps?.tasks || {};
   // Completing is allowed with either complete_own or complete_others (mirrors server assertCanComplete).
@@ -443,6 +448,7 @@ function TaskRow({
   // off, editing keeps its own `edit` cap.
   const canSkip = canComplete && isSkippable(task, today);
   const hasMenu = canSkip || canEdit;
+  const hasRowActions = speechSupported || hasMenu;
 
   return (
     <div className="card row wrap" style={{ gap: "0.75rem", position: "relative" }}>
@@ -456,7 +462,15 @@ function TaskRow({
 
       <TaskIcon name={task.icon} size={26} />
 
-      <div className="grow" style={{ minWidth: 180, ...(hasMenu ? { paddingRight: "2.75rem" } : {}) }}>
+      <div
+        className="grow"
+        style={{
+          minWidth: 180,
+          ...(hasRowActions
+            ? { paddingRight: hasMenu && speechSupported ? "5rem" : "2.75rem" }
+            : {}),
+        }}
+      >
         <div className="row wrap" style={{ gap: "0.4rem" }}>
           <strong>{task.name}</strong>
 {task.recurrence_type && (
@@ -466,7 +480,7 @@ function TaskRow({
         </span>
       )}
           {task.category_name && <span className="badge" style={{ background: "var(--badge-green-bg)", color: "var(--badge-green-fg)" }}>{task.category_name}</span>}
-          {task.requires_adult_review && (
+          {!!task.requires_adult_review && (
             fullyDone
               ? <span className="badge green">reviewed ✓</span>
               : awaitingReview
@@ -503,38 +517,62 @@ function TaskRow({
         <button className="small" onClick={() => onToggleReview(task)}>Unreview</button>
       )}
 
-      {/* Row options: skip today's occurrence (repeats only) and edit. */}
-      {hasMenu && (
-        <span style={{ position: "absolute", top: "0.5rem", right: "0.5rem" }}>
-          <button
-            className="icon-btn"
-            title="Task options"
-            aria-label={`Options for ${task.name}`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={onMenuToggle}
-          >
-            <MoreVertical size={20} />
-          </button>
-          {menuOpen && (
+      {hasRowActions && (
+        <span
+          style={{
+            position: "absolute",
+            top: "0.5rem",
+            right: "0.5rem",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.25rem",
+          }}
+        >
+          {speechSupported && (
+            <button
+              type="button"
+              className="icon-btn"
+              title={`Read ${task.name} aloud`}
+              aria-label={`Read ${task.name} aloud`}
+              onClick={() => speakTask(task, { rate: user?.speech_rate })}
+            >
+              <Volume2 size={20} />
+            </button>
+          )}
+          {/* Row options: skip today's occurrence (repeats only) and edit. */}
+          {hasMenu && (
             <>
-              <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={onMenuClose} />
-              <div className="card list-menu task-menu" role="menu">
-                {canSkip && (
-                  <button
-                    type="button"
-                    onClick={() => onSkip(task)}
-                    title="Not today — this occurrence moves to the next scheduled day"
-                  >
-                    Skip today
-                  </button>
-                )}
-                {canEdit && (
-                  <button type="button" onClick={() => onEdit(task)}>
-                    Edit task
-                  </button>
-                )}
-              </div>
+              <button
+                className="icon-btn"
+                title="Task options"
+                aria-label={`Options for ${task.name}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={onMenuToggle}
+              >
+                <MoreVertical size={20} />
+              </button>
+              {menuOpen && (
+                <>
+                  <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={onMenuClose} />
+                  <div className="card list-menu task-menu" role="menu">
+                    {canSkip && (
+                      <button
+                        type="button"
+                        onClick={() => onSkip(task)}
+                        title="Not today — this occurrence moves to the next scheduled day"
+                      >
+                        Skip today
+                      </button>
+                    )}
+                    {canEdit && (
+                      <button type="button" onClick={() => onEdit(task)}>
+                        Edit task
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
         </span>

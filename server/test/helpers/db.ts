@@ -1,9 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { migrationStatements as coreMigrationStatements } from "../../src/core/migrations.js";
+import { applyMigrationStatements } from "../../src/core/migrations.js";
+import { ensureTenantSchema, preflightEmailIdentity } from "../../src/core/tenant-migration.js";
 import { ensureTaskOccurrencesTable } from "../../src/modules/tasks/task-occurrences-table.js";
 import { ensureTaskSchemaCleanup } from "../../src/modules/tasks/task-schema-cleanup.js";
 import { ensureListItemsColumns } from "../../src/modules/lists/list-items-columns.js";
+import { ensureHolidaysTable } from "../../src/modules/dashboard/holidays-table.js";
 import Database from "better-sqlite3";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { drizzle as drizzleFromSqlite, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
@@ -39,6 +41,7 @@ export interface TestDatabase {
 
 export const ALL_TABLES = [
   "users",
+  "external_identities",
   "member_roles",
   "role_modules",
   "modules",
@@ -49,26 +52,48 @@ export const ALL_TABLES = [
   "tasks",
   "task_assignees",
   "task_occurrences",
+  "holidays",
   "lists",
   "list_items",
   "meal_plan",
   "calendar_connections",
   "calendar_cache",
+  "billing_identities",
+  "billing_events",
+  "invitations",
+  "instance_operators",
+  "audit_entries",
+  "moderation_terms",
+  "kiosk_devices",
+  "pricing_config",
+  "clans",
 ];
 
 // ---------------------------------------------------------------------------
 // SQLite (container)
 // ---------------------------------------------------------------------------
 
-export async function makeSqliteDatabase(): Promise<TestDatabase> {
-  const raw = new Database(":memory:");
-  for (const stmt of await coreMigrationStatements()) raw.exec(stmt);
-  // The container boots via initModules → module migrate(); the tasks module
-  // applies the guarded task_occurrences rebuild (nullable completed_at) that
-  // the schema migrations can't express, so mirror it here for parity.
-  await ensureTaskOccurrencesTable(raw);
-  await ensureListItemsColumns(raw);
-  await ensureTaskSchemaCleanup(raw);
+export async function makeSqliteDatabase(
+  file = ":memory:",
+  migrate = true
+): Promise<TestDatabase> {
+  const raw = new Database(file);
+  if (migrate) {
+    await preflightEmailIdentity(raw as unknown as import("../../src/core/migrations.js").MigratableDatabase);
+    await applyMigrationStatements(
+      raw as unknown as import("../../src/core/migrations.js").MigratableDatabase,
+      "drizzle",
+      { idempotent: true }
+    );
+    await ensureTenantSchema(raw as unknown as import("../../src/core/migrations.js").MigratableDatabase);
+    // The container boots via initModules → module migrate(); the tasks module
+    // applies the guarded task_occurrences rebuild (nullable completed_at) that
+    // the schema migrations can't express, so mirror it here for parity.
+    await ensureTaskOccurrencesTable(raw);
+    await ensureListItemsColumns(raw);
+    await ensureTaskSchemaCleanup(raw);
+    await ensureHolidaysTable(raw);
+  }
   const sqlite = drizzleFromSqlite(raw);
   const selectAll = (q: string): Record<string, unknown>[] =>
     (raw.prepare(q) as { all(): unknown[] }).all() as Record<string, unknown>[];
@@ -79,6 +104,7 @@ export async function makeSqliteDatabase(): Promise<TestDatabase> {
     raw.exec(disableFk);
     for (const table of ALL_TABLES) raw.exec(`DELETE FROM ${table}`);
     raw.exec(enableFk);
+    await ensureTenantSchema(raw as unknown as import("../../src/core/migrations.js").MigratableDatabase);
   };
 
   return {
@@ -127,13 +153,32 @@ export async function getTestR2(): Promise<R2Bucket> {
   return r2Binding!;
 }
 
+function isD1SyncRace(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("message?.id === id") || message.includes("sync-fetch");
+}
+
+async function withD1Retry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!isD1SyncRace(error)) throw error;
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 export async function makeD1Database(): Promise<TestDatabase> {
   const raw = await ensureMiniflare();
   // Module migrate() blocks are multi-statement; real D1 only accepts one
   // statement per prepare/exec, so split exactly like the worker entry does
   // (d1Raw.exec) before handing each statement to the raw binding.
   const d1Sql = {
-    exec: (s: string) => {
+    exec: async (s: string) => {
       // Miniflare's exec() rejects multi-line DDL, so split into single
       // statements and run each via prepare() — same as the worker entry
       // (d1Raw.exec) does against real D1.
@@ -141,24 +186,27 @@ export async function makeD1Database(): Promise<TestDatabase> {
         .split(/;\s*\n/)
         .map((p) => p.trim().replace(/;\s*$/, ""))
         .filter(Boolean)) {
-        raw.prepare(statement).run();
+        await withD1Retry(() => raw.prepare(statement).run());
       }
       return undefined;
     },
     prepare: (q: string) =>
       ({
-        run: () => raw.prepare(q).run(),
-        all: () => raw.prepare(q).all(),
+        run: (...args: unknown[]) =>
+          withD1Retry(() => raw.prepare(q).bind(...args).run()),
+        all: (...args: unknown[]) =>
+          withD1Retry(() => raw.prepare(q).bind(...args).all()),
       }) as unknown,
   } as unknown as MigratableDatabase;
   if (!d1Migrated) {
-    for (const stmt of await coreMigrationStatements()) {
-      await (d1Sql.prepare(stmt) as { run(): Promise<unknown> }).run();
-    }
+    await preflightEmailIdentity(d1Sql);
+    await applyMigrationStatements(d1Sql, "drizzle", { idempotent: true });
+    await ensureTenantSchema(d1Sql);
     // Same module-migrate parity as the sqlite harness (see makeSqliteDatabase).
     await ensureTaskOccurrencesTable(d1Sql);
     await ensureListItemsColumns(d1Sql);
     await ensureTaskSchemaCleanup(d1Sql);
+    await ensureHolidaysTable(d1Sql);
     d1Migrated = true;
   }
   const d1 = drizzleFromD1(raw);
@@ -167,6 +215,7 @@ export async function makeD1Database(): Promise<TestDatabase> {
     for (const table of ALL_TABLES) {
       await (d1Sql.prepare(`DELETE FROM "${table}"`) as { run(): Promise<unknown> }).run();
     }
+    await ensureTenantSchema(d1Sql);
   };
 
   return {

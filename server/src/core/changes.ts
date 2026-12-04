@@ -1,17 +1,21 @@
 // Portable, dependency-free change log backing the /api/changes polling
-// endpoint. Every state mutation bumps a global revision and records the table
-// it touched. Pollers ask "what changed after revision N?" and we answer with
-// the distinct tables touched since then — or "*" when we can't reconcile
-// (different server generation/epoch, or the revision fell out of our ring
-// window), meaning "refresh everything".
+// endpoint. Every mutation bumps the revision for its clan and records the
+// table it touched. Pollers ask "what changed in my clan after revision N?"
+// and we answer with the distinct tables touched since then — or "*" when we
+// can't reconcile (different server generation/epoch, or the revision fell out
+// of the ring window), meaning "refresh everything".
+//
+// Revisions are per clan. A change in another clan never advances the cursor a
+// client sends back, so foreign activity cannot trigger or skip its refreshes.
 //
 // Portable and pure: no imports. Same code runs in the Node container (where
-// this complements ws) and the future Workers entry (where /api/changes is the
+// this complements ws) and the Workers entry (where /api/changes is the
 // primary realtime mechanism).
 
 export interface ChangesEntry {
   rev: number;
   table: string;
+  clanId: number;
 }
 
 export interface ChangesRequest {
@@ -34,66 +38,66 @@ export class ChangeLog {
   // Bumped at boot. A client whose revision numbers belong to an older
   // generation/epoch can't trust them, so it must refresh everything.
   private epoch = 0;
-  // Global monotonically-increasing revision counter.
-  private rev = 0;
-  // Ring buffer of recent (rev, table) entries, oldest first.
-  private entries: ChangesEntry[] = [];
+  // Independent monotonic revision counters, one per clan.
+  private revByClan = new Map<number, number>();
+  // Ring buffers of recent entries, one per clan, oldest first.
+  private entriesByClan = new Map<number, ChangesEntry[]>();
 
   // Call once at boot, before handling any requests.
   begin(): void {
     this.epoch += 1;
-    this.rev = 0;
-    this.entries = [];
+    this.revByClan.clear();
+    this.entriesByClan.clear();
   }
 
   currentEpoch(): number {
     return this.epoch;
   }
 
-  currentRev(): number {
-    return this.rev;
+  currentRev(clanId = 1): number {
+    return this.revByClan.get(clanId) ?? 0;
   }
 
-  // Record a change to `table`; advances the global revision and returns it.
-  record(table: string): number {
-    this.rev += 1;
-    this.entries.push({ rev: this.rev, table });
-    if (this.entries.length > RING_CAPACITY) {
-      this.entries.shift();
-    }
-    return this.rev;
+  // Record a change to `table` in `clanId`; advances that clan's revision.
+  record(table: string, clanId = 1): number {
+    const rev = this.currentRev(clanId) + 1;
+    this.revByClan.set(clanId, rev);
+    const entries = this.entriesByClan.get(clanId) ?? [];
+    entries.push({ rev, table, clanId });
+    if (entries.length > RING_CAPACITY) entries.shift();
+    this.entriesByClan.set(clanId, entries);
+    return rev;
   }
 
-  // Compute what changed after `since` on `sinceEpoch`. The ring holds every
-  // rev from `oldest` through `this.rev` (it only drops the very oldest entry
-  // when full), so a `since` of `oldest-1` is the farthest back we can still
-  // answer precisely; below that (or a mismatched epoch) the client must
-  // refresh everything.
-  snapshot(req: ChangesRequest): ChangesSnapshot {
+  // Compute what changed after `since` on `sinceEpoch` for one clan. Each
+  // clan's ring holds every rev from `oldest` through its current rev, so a
+  // `since` of `oldest-1` is the farthest back we can answer precisely; below
+  // that (or a mismatched epoch) the client must refresh everything.
+  snapshot(req: ChangesRequest, clanId = 1): ChangesSnapshot {
     const { since, sinceEpoch } = req;
+    const rev = this.currentRev(clanId);
 
     // Fresh client (no since): it recently fetched everything at mount, so it
     // needs no extra work now — just hand it the current epoch+rev to anchor.
     if (since === undefined || sinceEpoch === undefined) {
-      return { epoch: this.epoch, rev: this.rev, tables: [] };
+      return { epoch: this.epoch, rev, tables: [] };
     }
 
     // Already fully up to date: nothing changed, same rev.
-    if (since === this.rev && sinceEpoch === this.epoch) {
-      return { epoch: this.epoch, rev: this.rev, tables: [] };
+    if (since === rev && sinceEpoch === this.epoch) {
+      return { epoch: this.epoch, rev, tables: [] };
     }
 
-    // Mismatched epoch or the ring can't answer this `since` (fell out of the
-    // window, or it's from the future) → the client must refresh everything.
-    const oldest = this.entries[0]?.rev ?? this.rev + 1;
-    if (sinceEpoch !== this.epoch || since < oldest - 1 || since > this.rev) {
-      return { epoch: this.epoch, rev: this.rev, tables: "*" };
+    const entries = this.entriesByClan.get(clanId) ?? [];
+    const oldest = entries[0]?.rev ?? rev + 1;
+    if (sinceEpoch !== this.epoch || since < oldest - 1 || since > rev) {
+      return { epoch: this.epoch, rev, tables: "*" };
     }
 
     const tables = new Set(
-      this.entries.filter((e) => e.rev > since).map((e) => e.table)
+      entries.filter((entry) => entry.rev > since).map((entry) => entry.table)
     );
-    return { epoch: this.epoch, rev: this.rev, tables: [...tables] };
+    return { epoch: this.epoch, rev, tables: [...tables] };
   }
 }
 

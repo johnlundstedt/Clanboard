@@ -25,13 +25,26 @@ afterAll(async () => {
 
 async function seedUser(
   db: TestDatabase,
-  opts: { name?: string; is_admin?: boolean; role_id?: number | null; withPassword?: string } = {}
+  opts: {
+    name?: string;
+    email?: string;
+    login_enabled?: boolean;
+    is_admin?: boolean;
+    is_kiosk?: boolean;
+    system_account?: boolean;
+    role_id?: number | null;
+    withPassword?: string;
+  } = {}
 ) {
   const [u] = await db.db
     .insert(s.users)
     .values({
       name: opts.name ?? "Ada",
+      email: opts.email ?? null,
+      loginEnabled: opts.login_enabled ?? false,
       isAdmin: opts.is_admin ?? false,
+      isKiosk: opts.is_kiosk ?? false,
+      systemAccount: opts.system_account ?? false,
       roleId: opts.role_id ?? null,
       passwordHash: opts.withPassword ? hashPassword(opts.withPassword) : null,
     })
@@ -92,38 +105,61 @@ for (const backend of backends) {
     });
 
     it("verifyCredentials returns the user row on success", async () => {
-      const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
-      const row = await auth.verifyCredentials(db.db, "Admin", "secret");
+      const admin = await seedUser(db, {
+        name: "Admin",
+        email: "admin@example.test",
+        login_enabled: true,
+        is_admin: true,
+        withPassword: "secret",
+      });
+      const row = await auth.verifyCredentials(db.db, "Admin@Example.test", "secret");
       expect(row.id).toBe(admin.id);
       expect(row.is_admin).toBeTruthy();
       expect(row.password_hash).toBeTruthy();
     });
 
-    it("rejects bad password, unknown user, missing fields, and hash-less users", async () => {
-      await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
-      await seedUser(db, { name: "HashLess" });
+    it("rejects bad password, unknown email, missing fields, and hash-less users", async () => {
+      await seedUser(db, {
+        name: "Admin",
+        email: "admin@example.test",
+        login_enabled: true,
+        is_admin: true,
+        withPassword: "secret",
+      });
+      await seedUser(db, {
+        name: "HashLess",
+        email: "hashless@example.test",
+        login_enabled: true,
+      });
 
-      await expect(auth.verifyCredentials(db.db, "Admin", "wrong")).rejects.toMatchObject({
-        status: 401,
-      });
-      await expect(auth.verifyCredentials(db.db, "ghost", "secret")).rejects.toMatchObject({
-        status: 401,
-      });
+      await expect(
+        auth.verifyCredentials(db.db, "admin@example.test", "wrong")
+      ).rejects.toMatchObject({ status: 401 });
+      await expect(
+        auth.verifyCredentials(db.db, "ghost@example.test", "secret")
+      ).rejects.toMatchObject({ status: 401 });
       await expect(auth.verifyCredentials(db.db, undefined, "secret")).rejects.toMatchObject({
         status: 400,
       });
-      await expect(auth.verifyCredentials(db.db, "admin", undefined)).rejects.toMatchObject({
-        status: 400,
-      });
-      // No password_hash set → invalid credentials, not a crash
-      await expect(auth.verifyCredentials(db.db, "HashLess", "secret")).rejects.toMatchObject({
-        status: 401,
-      });
+      await expect(
+        auth.verifyCredentials(db.db, "admin@example.test", undefined)
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        auth.verifyCredentials(db.db, "hashless@example.test", "secret")
+      ).rejects.toMatchObject({ status: 401 });
     });
 
-    it("name matching is exact (binary collation), like the container", async () => {
-      await seedUser(db, { name: "Admin", withPassword: "secret" });
-      await expect(auth.verifyCredentials(db.db, "admin", "secret")).rejects.toMatchObject({
+    it("email matching is normalized while display names are ignored", async () => {
+      await seedUser(db, {
+        name: "Admin",
+        email: "admin@example.test",
+        login_enabled: true,
+        withPassword: "secret",
+      });
+      await expect(auth.verifyCredentials(db.db, "admin@example.test", "secret")).resolves.toMatchObject({
+        name: "Admin",
+      });
+      await expect(auth.verifyCredentials(db.db, "Admin", "secret")).rejects.toMatchObject({
         status: 401,
       });
     });
@@ -167,13 +203,17 @@ for (const backend of backends) {
       expect(auth.publicUser(null)).toBeNull();
     });
 
-    it("getMePayload for an admin: family_name + all modules + full caps", async () => {
+    it("getMePayload for an admin: clan_name + all modules + full caps", async () => {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       await seedModules(db, ["dashboard", "tasks", "meal-plan", "lists", "admin", "calendar"]);
-      await db.db.insert(s.settings).values({ key: "family_name", value: "Lundstedt" }).run();
+      await db.db.update(s.clans).set({ name: "Lundstedt" }).where(eq(s.clans.id, 1)).run();
+      await db.db.insert(s.settings).values([{ key: "speech_rate", value: "0.8" }]).run();
 
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
-      expect(me.family_name).toBe("Lundstedt");
+      expect(me.clan_name).toBe("Lundstedt");
+      expect(me).not.toHaveProperty("family_name");
+      expect(me.speech_rate).toBe(0.8);
+      expect(me.clan_id).toBe(1);
       expect(me.enabled_modules.sort()).toEqual([
         "admin",
         "calendar",
@@ -183,15 +223,109 @@ for (const backend of backends) {
         "tasks",
       ]);
       expect(me.caps).toEqual(fullCapabilities());
+      expect(me.clan_status).toMatchObject({
+        operational_status: "active",
+        billing_status: "active",
+        billing_email: null,
+        verified: true,
+        read_only: false,
+        read_only_reason: null,
+        message: null,
+        upgrade_path: null,
+      });
       expect(JSON.stringify(me)).not.toContain("secret");
       expect(me).not.toHaveProperty("password_hash");
       expect(me).not.toHaveProperty("passwordHash");
     });
 
-    it("getMePayload falls back to the default family name", async () => {
+    it("getMePayload uses the default clan placeholder name", async () => {
       const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
       const me = await auth.getMePayload(db.db, snakeUserRow(admin));
-      expect(me.family_name).toBe("Clanboard");
+      expect(me.clan_name).toBe("My Clan");
+      expect(me.speech_rate).toBe(1);
+    });
+
+    it("getMePayload limits onboarding to the incomplete current owner", async () => {
+      await db.db.update(s.clans).set({ onboardingCompletedAt: null }).where(eq(s.clans.id, 1)).run();
+      const owner = await seedUser(db, {
+        name: "Owner",
+        email: "owner@example.test",
+        login_enabled: true,
+        is_admin: true,
+      });
+      await db.db.insert(s.billingIdentities).values({ email: "owner@example.test", clanId: 1 }).run();
+      const otherAdmin = await seedUser(db, { name: "OtherAdmin", is_admin: true });
+      const member = await seedUser(db, { name: "Member" });
+      const kiosk = await seedUser(db, { name: "Kiosk", is_admin: true, is_kiosk: true, system_account: true });
+
+      expect((await auth.getMePayload(db.db, snakeUserRow(owner))).onboarding_required).toBe(true);
+      expect((await auth.getMePayload(db.db, snakeUserRow(otherAdmin))).onboarding_required).toBe(false);
+      expect((await auth.getMePayload(db.db, snakeUserRow(member))).onboarding_required).toBe(false);
+      expect((await auth.getMePayload(db.db, snakeUserRow(kiosk))).onboarding_required).toBe(false);
+      expect(
+        (
+          await auth.getMePayload(db.db, snakeUserRow(owner), 1, {
+            active: true,
+            read_only: true,
+            session_id: "impersonation",
+            operator_id: 1,
+            operator_username: "operator",
+            clan_id: 1,
+            user_id: owner.id,
+            expires_at: new Date(Date.now() + 60_000).toISOString(),
+            message: "Impersonating",
+          })
+        ).onboarding_required
+      ).toBe(false);
+
+      await db.db
+        .update(s.clans)
+        .set({ onboardingCompletedAt: new Date().toISOString() })
+        .where(eq(s.clans.id, 1))
+        .run();
+      expect((await auth.getMePayload(db.db, snakeUserRow(owner))).onboarding_required).toBe(false);
+    });
+
+    it("getMePayload reports suspension and trial expiry for member notices", async () => {
+      const admin = await seedUser(db, { name: "Admin", is_admin: true, withPassword: "secret" });
+
+      await db.db
+        .update(s.clans)
+        .set({ operationalStatus: "suspended", statusReason: "maintenance" })
+        .where(eq(s.clans.id, 1))
+        .run();
+      let me = await auth.getMePayload(db.db, snakeUserRow(admin));
+      expect(me.clan_status).toMatchObject({
+        operational_status: "suspended",
+        read_only: true,
+        read_only_reason: "operational_status",
+        upgrade_path: "contact_support",
+      });
+      expect(me.clan_status.message).toContain("maintenance");
+
+      await db.db
+        .update(s.clans)
+        .set({ operationalStatus: "active", statusReason: null, billingStatus: "trialing" })
+        .where(eq(s.clans.id, 1))
+        .run();
+      await db.db
+        .insert(s.billingIdentities)
+        .values({
+          email: "trial@example.com",
+          clanId: 1,
+          verifiedAt: new Date().toISOString(),
+          trialEndsAt: new Date(Date.now() - 60_000).toISOString(),
+        })
+        .run();
+      me = await auth.getMePayload(db.db, snakeUserRow(admin));
+      expect(me.clan_status).toMatchObject({
+        billing_status: "trialing",
+        read_only: true,
+        read_only_reason: "trial_expired",
+        trial_expired: true,
+        upgrade_path: "checkout",
+      });
+      expect(me.clan_status.message).toContain("trial has expired");
     });
 
     it("memberEnabledModules: role grants, overrides, and the global gate", async () => {

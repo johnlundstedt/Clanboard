@@ -1,12 +1,18 @@
 import { and, eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
+import { getClanAccess, readOnlyMessage, type BillingStatus, type OperationalStatus, type ReadOnlyReason } from "./clan-status.js";
 import type { DbClient } from "./db.js";
+import type { ImpersonationPayload } from "./impersonation.js";
 import { getSetting } from "./db.js";
-import { modules, roleModules, users } from "../schema.js";
+import { getConfig } from "./config.js";
+import { billingIdentities, clans, modules, roleModules, users } from "../schema.js";
 import { badRequest, notFound, unauthorized } from "./errors.js";
 import { HttpError } from "./errors.js";
 import { memberCapabilities, type LoggedInUser } from "./caps.js";
 import { memberModuleOverrides } from "./members.js";
+import { normalizeEmail } from "./email-address.js";
+import { normalizeSpeechRate } from "./speech.js";
+import { getClanOwner } from "./ownership.js";
 
 const SALT_ROUNDS = 10;
 
@@ -16,6 +22,7 @@ export const MAX_FAILED_ATTEMPTS = 3;
 // A full users row as the adapter/session layer hands back (snake_case keys).
 export interface AuthUserRow {
   id: number;
+  clan_id?: number | null;
   name: string;
   photo_url?: string | null;
   birthday?: string | null;
@@ -137,7 +144,8 @@ export async function resetPassword(
   db: DbClient,
   userId: number,
   password: string,
-  mustChange = true
+  mustChange = true,
+  clanId = 1
 ): Promise<void> {
   await db
     .update(users)
@@ -147,84 +155,67 @@ export async function resetPassword(
       failedAttempts: 0,
       locked: false,
     })
-    .where(eq(users.id, userId))
+    .where(and(eq(users.id, userId), eq(users.clanId, clanId)))
     .run();
 }
 
-// Locate a login-managed account by exact name + email (both trimmed, email
-// compared case-insensitively). Used by forgot-password; returns null for
-// admin/system/kiosk accounts or unknown combos.
 export async function findLoginUser(
   db: DbClient,
-  name: string,
-  emailAddress: string
-): Promise<{ id: number; email: string } | null> {
-  const user = await db
-    .select()
-    .from(users)
-    .where(eq(users.name, name.trim()))
-    .get();
-  if (!user || !user.email) return null;
-  const managed = !!user.loginEnabled && !user.isAdmin && !user.isKiosk && !user.systemAccount;
-  if (!managed) return null;
-  if (user.email.toLowerCase() !== emailAddress.trim().toLowerCase()) return null;
-  return { id: user.id, email: user.email };
+  emailAddress: unknown
+): Promise<{ id: number; clan_id: number; email: string } | null> {
+  const email = normalizeEmail(emailAddress);
+  if (!email) return null;
+  const user = await db.select().from(users).where(eq(users.email, email)).get();
+  if (!user || !user.email || !user.loginEnabled || !user.passwordHash) return null;
+  return { id: user.id, clan_id: user.clanId, email: user.email };
 }
 
-// Find a user by exact name and check the password. Throws 401 on any failure
-// so route handlers don't leak which part was wrong (same as the old handler).
-// Login-managed accounts (email login enabled, and not an admin/system/kiosk
-// account) accumulate failed attempts and lock at MAX_FAILED_ATTEMPTS. A
-// locked account throws 423, distinct from bad credentials.
 export async function verifyCredentials(
   db: DbClient,
-  name: string | undefined,
+  emailAddress: unknown,
   password: string | undefined
 ): Promise<AuthUserRow> {
-  if (!name || !password) throw badRequest("name and password are required");
-  const user = await db.select().from(users).where(eq(users.name, name.trim())).get();
-  if (!user) throw unauthorized("Invalid credentials");
+  if (!emailAddress || !password) throw badRequest("email and password are required");
+  const email = normalizeEmail(emailAddress);
+  if (!email) throw unauthorized("Invalid credentials");
+  const user = await db.select().from(users).where(eq(users.email, email)).get();
+  const loginCapable = !!user && !!user.email && !!user.loginEnabled && !!user.passwordHash;
+  if (!user || !loginCapable) throw unauthorized("Invalid credentials");
 
-  const managed =
-    !!user.loginEnabled && !user.isAdmin && !user.isKiosk && !user.systemAccount;
-  const valid = !!user.passwordHash && verifyPassword(password, user.passwordHash);
-
-  if (managed && user.locked) {
+  const valid = verifyPassword(password, user.passwordHash ?? null);
+  if (user.locked) {
     throw new HttpError(423, "Account is locked. Ask a parent to unlock it.");
   }
-  if (!user.passwordHash || !valid) {
-    if (managed) {
-      const attempts = (user.failedAttempts ?? 0) + 1;
-      if (attempts >= MAX_FAILED_ATTEMPTS) {
-        await db
-          .update(users)
-          .set({ failedAttempts: 0, locked: true })
-          .where(eq(users.id, user.id))
-          .run();
-        throw new HttpError(
-          423,
-          "Too many failed attempts — account locked. Ask a parent to unlock it."
-        );
-      }
+  if (!valid) {
+    const attempts = (user.failedAttempts ?? 0) + 1;
+    if (attempts >= MAX_FAILED_ATTEMPTS) {
       await db
         .update(users)
-        .set({ failedAttempts: attempts })
+        .set({ failedAttempts: 0, locked: true })
         .where(eq(users.id, user.id))
         .run();
+      throw new HttpError(
+        423,
+        "Too many failed attempts — account locked. Ask a parent to unlock it."
+      );
     }
+    await db
+      .update(users)
+      .set({ failedAttempts: attempts })
+      .where(eq(users.id, user.id))
+      .run();
     throw unauthorized("Invalid credentials");
   }
 
-  if (managed) {
-    await db
-      .update(users)
-      .set({ failedAttempts: 0 })
-      .where(eq(users.id, user.id))
-      .run();
-  }
+  await db
+    .update(users)
+    .set({ failedAttempts: 0 })
+    .where(eq(users.id, user.id))
+    .run();
 
   return {
     id: user.id,
+    clan_id: user.clanId,
     name: user.name,
     photo_url: user.photoUrl,
     birthday: user.birthday,
@@ -243,16 +234,75 @@ export async function verifyCredentials(
   };
 }
 
+type BatchDbClient = DbClient & { batch: (queries: unknown[]) => Promise<unknown> };
+
+function hasBatch(db: DbClient): db is BatchDbClient {
+  return typeof (db as unknown as { batch?: unknown }).batch === "function";
+}
+
+export async function activateOwnerOnFirstLogin(
+  db: DbClient,
+  user: Pick<AuthUserRow, "email" | "clan_id" | "is_admin">
+): Promise<void> {
+  if (!user.is_admin) return;
+  const email = normalizeEmail(user.email);
+  if (!email) return;
+  const clanId = user.clan_id ?? 1;
+  const identity = await db
+    .select({
+      id: billingIdentities.id,
+      verifiedAt: billingIdentities.verifiedAt,
+      trialStartedAt: billingIdentities.trialStartedAt,
+      trialEndsAt: billingIdentities.trialEndsAt,
+    })
+    .from(billingIdentities)
+    .where(and(eq(billingIdentities.clanId, clanId), eq(billingIdentities.email, email)))
+    .get();
+  if (!identity || identity.verifiedAt) return;
+
+  const verifiedAt = new Date().toISOString();
+  const trialEndsAt = new Date(Date.now() + getConfig().trialDays * 24 * 60 * 60 * 1000).toISOString();
+  const identityValues = {
+    verifiedAt,
+    trialStartedAt: identity.trialStartedAt ?? verifiedAt,
+    trialEndsAt: identity.trialEndsAt ?? trialEndsAt,
+  };
+  const clanValues = {
+    billingStatus: "trialing",
+    billingStatusChangedAt: verifiedAt,
+    updatedAt: verifiedAt,
+  };
+
+  if (hasBatch(db)) {
+    await db.batch([
+      db.update(billingIdentities).set(identityValues).where(eq(billingIdentities.id, identity.id)),
+      db.update(clans).set(clanValues).where(eq(clans.id, clanId)),
+    ]);
+    return;
+  }
+  const transactional = db as DbClient & {
+    transaction?: (fn: (tx: DbClient) => void) => void;
+  };
+  if (!transactional.transaction) throw new HttpError(500, "Activation transactions are unavailable");
+  transactional.transaction((tx) => {
+    tx.update(billingIdentities).set(identityValues).where(eq(billingIdentities.id, identity.id)).run();
+    tx.update(clans).set(clanValues).where(eq(clans.id, clanId)).run();
+  });
+}
+
 // Resolved module names a member can access. Precedence matches db.js exactly:
 // global disabled always wins; dashboard locked on; admin only for admins;
 // per-member override beats the role's grants, which beat global enabled; a
 // member without a role inherits the global gate.
 export async function memberEnabledModules(
   db: DbClient,
-  user: Pick<AuthUserRow, "id" | "is_admin" | "role_id">
+  user: Pick<AuthUserRow, "id" | "is_admin" | "role_id">,
+  clanId = 1
 ): Promise<string[]> {
-  const all = await db.select().from(modules).all();
-  const overrides = new Map((await memberModuleOverrides(db, user.id)).map((o) => [o.name, o.enabled]));
+  const all = await db.select().from(modules).where(eq(modules.clanId, clanId)).all();
+  const overrides = new Map(
+    (await memberModuleOverrides(db, user.id, clanId)).map((o) => [o.name, o.enabled])
+  );
   const isAdmin = !!user.is_admin;
 
   const enabled: string[] = [];
@@ -274,7 +324,13 @@ export async function memberEnabledModules(
       const grant = await db
         .select({ enabled: roleModules.enabled })
         .from(roleModules)
-        .where(and(eq(roleModules.roleId, user.role_id), eq(roleModules.name, m.name)))
+        .where(
+          and(
+            eq(roleModules.clanId, clanId),
+            eq(roleModules.roleId, user.role_id),
+            eq(roleModules.name, m.name)
+          )
+        )
         .get();
       if (grant?.enabled) enabled.push(m.name);
       continue;
@@ -284,10 +340,29 @@ export async function memberEnabledModules(
   return enabled;
 }
 
+export interface ClanStatusPayload {
+  operational_status: OperationalStatus;
+  billing_status: BillingStatus;
+  status_reason: string | null;
+  billing_email: string | null;
+  verified: boolean;
+  read_only: boolean;
+  read_only_reason: ReadOnlyReason;
+  trial_ends_at: string | null;
+  trial_expired: boolean;
+  message: string | null;
+  upgrade_path: "verify_email" | "checkout" | "contact_support" | null;
+}
+
 export interface MePayload extends PublicUser {
-  family_name: string;
+  speech_rate: number;
+  clan_id: number;
+  clan_name: string;
   enabled_modules: string[];
   caps: Record<string, Record<string, boolean>>;
+  clan_status: ClanStatusPayload;
+  onboarding_required: boolean;
+  impersonation?: ImpersonationPayload | null;
 }
 
 // The /me payload: public user plus household context.
@@ -300,8 +375,14 @@ export interface OwnProfileBody {
   photo_url?: string | null;
 }
 
-export async function updateOwnProfile(db: DbClient, id: number, body: OwnProfileBody) {
-  const existing = await db.select().from(users).where(eq(users.id, id)).get();
+export async function updateOwnProfile(
+  db: DbClient,
+  id: number,
+  body: OwnProfileBody,
+  clanId = 1
+) {
+  const where = and(eq(users.id, id), eq(users.clanId, clanId));
+  const existing = await db.select().from(users).where(where).get();
   if (!existing) throw notFound("Not found");
 
   await db
@@ -311,10 +392,10 @@ export async function updateOwnProfile(db: DbClient, id: number, body: OwnProfil
       photoUrl:
         body.photo_url !== undefined ? body.photo_url || null : existing.photoUrl,
     })
-    .where(eq(users.id, id))
+    .where(where)
     .run();
 
-  const updated = await db.select().from(users).where(eq(users.id, id)).get();
+  const updated = await db.select().from(users).where(where).get();
   if (!updated) throw notFound("Not found");
   return publicUser({
     id: updated.id,
@@ -337,15 +418,57 @@ export async function updateOwnProfile(db: DbClient, id: number, body: OwnProfil
   });
 }
 
-export async function getMePayload(db: DbClient, user: AuthUserRow): Promise<MePayload> {
-  const [enabled_modules, caps] = await Promise.all([
-    memberEnabledModules(db, user),
-    memberCapabilities(db, user as unknown as LoggedInUser),
+export async function getMePayload(
+  db: DbClient,
+  user: AuthUserRow,
+  clanId = 1,
+  impersonation: ImpersonationPayload | null = null
+): Promise<MePayload> {
+  const [enabled_modules, caps, access, clan] = await Promise.all([
+    memberEnabledModules(db, user, clanId),
+    memberCapabilities(db, user as unknown as LoggedInUser, clanId),
+    getClanAccess(db, clanId),
+    db.select().from(clans).where(eq(clans.id, clanId)).get(),
   ]);
+  const owner =
+    !impersonation && !user.is_kiosk && !user.system_account && user.is_admin
+      ? await getClanOwner(db, clanId)
+      : null;
+  const onboardingRequired = !!(
+    clan &&
+    !clan.onboardingCompletedAt &&
+    owner &&
+    owner.id === user.id
+  );
   return {
     ...(publicUser(user) as PublicUser),
-    family_name: (await getSetting(db, "family_name")) || "Clanboard",
+    speech_rate: normalizeSpeechRate(await getSetting(db, "speech_rate", clanId)),
+    clan_id: clan?.id || clanId,
+    clan_name: clan?.name || "Clanboard",
     enabled_modules,
     caps,
+    impersonation,
+    clan_status: {
+      operational_status: access.operationalStatus,
+      billing_status: access.billingStatus,
+      status_reason: access.statusReason,
+      billing_email: access.billingEmail,
+      verified: access.verified,
+      read_only: access.readOnly,
+      read_only_reason: access.readOnlyReason,
+      trial_ends_at: access.trialEndsAt,
+      trial_expired: access.trialExpired,
+      message: access.readOnly ? readOnlyMessage(access) : null,
+      upgrade_path:
+        access.readOnlyReason === "unverified"
+          ? "verify_email"
+          : access.readOnlyReason === "trial_expired" ||
+              access.readOnlyReason === "billing_status"
+            ? "checkout"
+        : access.readOnly
+          ? "contact_support"
+          : null,
+    },
+    onboarding_required: onboardingRequired,
   };
 }

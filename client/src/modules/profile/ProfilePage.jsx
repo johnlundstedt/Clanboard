@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, ChevronDown, ImagePlus, Trash2 } from "lucide-react";
-import { updateOwnProfile, uploadMyPhoto } from "../../api.js";
+import {
+  getSocialProviders,
+  getSocialSecurity,
+  startSocialSignIn,
+  unlinkSocialProvider,
+  updateOwnProfile,
+  uploadMyPhoto,
+} from "../../api.js";
 import Avatar from "../../components/Avatar.jsx";
 
-// A member's own settings, reached from the header avatar menu. Deliberately
-// narrow: photo and theme only. Anything an admin controls (role, account type,
-// login) stays in Admin >> Member entry, so this page can't be used to grant
-// itself access to anything.
-export default function ProfilePage({ user, onDone, onSaved }) {
+const SOCIAL_PROVIDER_LABELS = { google: "Google", microsoft: "Microsoft" };
+
+// A member's own settings, reached from the header avatar menu. Photo, theme,
+// and social sign-in controls stay self-service; admin-managed access remains
+// in Admin >> Member entry.
+export default function ProfilePage({ user, onDone, onSaved, socialLinked = false }) {
   const [theme, setTheme] = useState(user?.theme || "system");
   const [photoUrl, setPhotoUrl] = useState(user?.photo_url || "");
   const [uploading, setUploading] = useState(false);
@@ -19,6 +27,13 @@ export default function ProfilePage({ user, onDone, onSaved }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [configuredProviders, setConfiguredProviders] = useState([]);
+  const [methods, setMethods] = useState({ password: false, providers: [] });
+  const [securityError, setSecurityError] = useState("");
+  const [securityNotice, setSecurityNotice] = useState(
+    socialLinked ? "Provider linked." : ""
+  );
+  const [securityBusy, setSecurityBusy] = useState("");
 
   async function uploadDataUrl(data) {
     setUploading(true);
@@ -92,6 +107,54 @@ export default function ProfilePage({ user, onDone, onSaved }) {
     streamRef.current = null;
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    Promise.all([getSocialProviders(), getSocialSecurity()])
+      .then(([providerData, methodData]) => {
+        if (!active) return;
+        setConfiguredProviders(Array.isArray(providerData?.providers) ? providerData.providers : []);
+        setMethods({
+          password: !!methodData?.password,
+          providers: Array.isArray(methodData?.providers) ? methodData.providers : [],
+        });
+      })
+      .catch(() => {
+        if (active) setSecurityError("Social sign-in is unavailable right now.");
+      });
+    return () => { active = false; };
+  }, []);
+
+  function providerLabel(provider) {
+    return SOCIAL_PROVIDER_LABELS[provider] ?? provider;
+  }
+
+  function startLink(provider) {
+    setSecurityError("");
+    try {
+      startSocialSignIn(provider, "link");
+    } catch {
+      setSecurityError("We couldn't start social sign-in. Please try again.");
+    }
+  }
+
+  async function handleUnlink(provider) {
+    setSecurityBusy(provider);
+    setSecurityError("");
+    setSecurityNotice("");
+    try {
+      const result = await unlinkSocialProvider(provider);
+      setMethods({
+        password: !!result.password,
+        providers: Array.isArray(result.providers) ? result.providers : [],
+      });
+      setSecurityNotice(`${providerLabel(provider)} sign-in removed.`);
+    } catch (err) {
+      setSecurityError(err.message);
+    } finally {
+      setSecurityBusy("");
+    }
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setBusy(true);
@@ -108,6 +171,13 @@ export default function ProfilePage({ user, onDone, onSaved }) {
       setBusy(false);
     }
   }
+
+  const lastMethod = !methods.password && methods.providers.length <= 1;
+  const impersonating = !!user?.impersonation?.active;
+  const remaining = [
+    methods.password ? "Password" : null,
+    ...methods.providers.map((provider) => providerLabel(provider)),
+  ].filter(Boolean);
 
   return (
     <form className="member-form profile-form" onSubmit={handleSubmit}>
@@ -208,6 +278,49 @@ export default function ProfilePage({ user, onDone, onSaved }) {
             Follow the device keeps it in step with your system setting.
           </span>
         </div>
+      </section>
+
+      <section className="form-section">
+        <p className="form-legend">Security</p>
+        <span className="form-hint">
+          Remaining sign-in methods: {remaining.length ? remaining.join(", ") : "None"}
+        </span>
+        {configuredProviders.map((provider) => {
+          const linked = methods.providers.includes(provider.id);
+          const label = providerLabel(provider.id);
+          return (
+            <div className="security-provider" key={provider.id}>
+              <span className="small">{label}</span>
+              {linked ? (
+                <button
+                  type="button"
+                  className="small danger"
+                  disabled={lastMethod || !!securityBusy || impersonating}
+                  onClick={() => handleUnlink(provider.id)}
+                >
+                  {securityBusy === provider.id ? "Removing…" : "Unlink"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="small"
+                  disabled={!!securityBusy || impersonating}
+                  onClick={() => startLink(provider.id)}
+                >
+                  Link
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {impersonating && (
+          <span className="form-hint">Social sign-in changes are unavailable while impersonating.</span>
+        )}
+        {lastMethod && (
+          <span className="form-hint">Add a password or link another sign-in method before unlinking</span>
+        )}
+        {securityNotice && <span className="small" role="status" style={{ color: "var(--green)" }}>{securityNotice}</span>}
+        {securityError && <span className="small social-error" role="alert">{securityError}</span>}
       </section>
 
       <div className="form-actions">

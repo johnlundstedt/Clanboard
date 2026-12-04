@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:gen-schema": "tsx scripts/gen-d1-schema.ts",
-    "db:migrate:sqlite": "tsx src/db/migrate-sqlite.ts"
+    "db:gen-demo-reset": "tsx scripts/gen-demo-reset-sql.ts",
+    "db:migrate:sqlite": "tsx src/db/migrate-sqlite.ts",
+    "db:demo-reset": "tsx src/db/reset-demo-sqlite.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.1",
@@ -18,6 +20,7 @@
     "better-sqlite3": "^11.3.0",
     "drizzle-orm": "^0.38.3",
     "hono": "^4.13.7",
+    "tsx": "^4.19.2",
     "ws": "^8.21.3"
   },
   "devDependencies": {
@@ -26,7 +29,6 @@
     "@types/node": "^22.10.5",
     "drizzle-kit": "^0.30.1",
     "miniflare": "^3.20250111.0",
-    "tsx": "^4.19.2",
     "typescript": "^5.7.3",
     "vitest": "^2.1.8"
   }

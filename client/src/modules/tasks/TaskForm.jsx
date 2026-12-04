@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { IconPicker } from "../../components/IconPicker.jsx";
 import AssigneeField from "../../components/AssigneeField.jsx";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 const DAYS = [
   ["MO", "Mon"],
@@ -76,6 +78,9 @@ export default function TaskForm({ members, initial, defaultAssigneeIds, onSubmi
   const [endsDate, setEndsDate] = useState(initial?.recurrence_end_date || "");
   const [endsCount, setEndsCount] = useState(initial?.recurrence_count || "");
 
+  const nameModeration = useModerationField("name");
+  const descriptionModeration = useModerationField("description");
+
   // Deadline: a date for one-off tasks, a time-of-day for repeating ones.
   // (Legacy datetime due_at values get their time carried into the time field.)
   const [deadlineDate, setDeadlineDate] = useState(initial?.due_at?.slice(0, 10) || "");
@@ -100,49 +105,57 @@ export default function TaskForm({ members, initial, defaultAssigneeIds, onSubmi
     setPattern(value);
   }
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
     if (!name.trim()) return;
 
-    const payload = {
-      name,
-      description,
-      category_id: categoryId ? Number(categoryId) : null,
-      assigned_ids: assignedIds.length ? assignedIds : null,
-      requires_adult_review: requiresAdultReview,
-      icon,
-    };
+    try {
+      await nameModeration.check(name);
+      await descriptionModeration.check(description);
 
-    if (hasRepeat) {
-      payload.recurrence_type = pattern;
-      payload.due_time = deadlineTime || null;
-      payload.recurrence_start_date = startDate || null;
-      payload.recurrence_end_date = ends === "on" ? endsDate || null : null;
-      payload.recurrence_count = ends === "after" ? (Number(endsCount) || null) : null;
-      payload.recurrence_interval = pattern === "custom" ? (Number(interval) || 1) : 1;
-      payload.recurrence_period =
-        pattern === "custom" ? period : pattern === "daily" ? "day" : "week";
-      payload.recurrence_days_of_week =
-        pattern === "custom" && period === "week" ? days : null;
-      // Starting fresh from a one-off: clear any old deadline date so the
-      // occurrence schedule (set on completion) starts clean. Repeating → repeating
-      // keeps the current occurrence. Server maps due_time onto each occurrence.
-      if (!hadRepeat) payload.due_at = null;
-    } else {
-      payload.recurrence_type = null;
-      payload.recurrence_interval = null;
-      payload.recurrence_period = null;
-      payload.recurrence_days_of_week = null;
-      payload.recurrence_start_date = null;
-      payload.recurrence_end_date = null;
-      payload.recurrence_count = null;
-      payload.due_at = deadlineDate || null;
-      payload.due_time = initial?.due_time || null;
+      const payload = {
+        name,
+        description,
+        category_id: categoryId ? Number(categoryId) : null,
+        assigned_ids: assignedIds.length ? assignedIds : null,
+        requires_adult_review: requiresAdultReview,
+        icon,
+      };
+
+      if (hasRepeat) {
+        payload.recurrence_type = pattern;
+        payload.due_time = deadlineTime || null;
+        payload.recurrence_start_date = startDate || null;
+        payload.recurrence_end_date = ends === "on" ? endsDate || null : null;
+        payload.recurrence_count = ends === "after" ? (Number(endsCount) || null) : null;
+        payload.recurrence_interval = pattern === "custom" ? (Number(interval) || 1) : 1;
+        payload.recurrence_period =
+          pattern === "custom" ? period : pattern === "daily" ? "day" : "week";
+        payload.recurrence_days_of_week =
+          pattern === "custom" && period === "week" ? days : null;
+        // Starting fresh from a one-off: clear any old deadline date so the
+        // occurrence schedule (set on completion) starts clean. Repeating → repeating
+        // keeps the current occurrence. Server maps due_time onto each occurrence.
+        if (!hadRepeat) payload.due_at = null;
+      } else {
+        payload.recurrence_type = null;
+        payload.recurrence_interval = null;
+        payload.recurrence_period = null;
+        payload.recurrence_days_of_week = null;
+        payload.recurrence_start_date = null;
+        payload.recurrence_end_date = null;
+        payload.recurrence_count = null;
+        payload.due_at = deadlineDate || null;
+        payload.due_time = initial?.due_time || null;
+      }
+
+      // "Separate task for each person" only applies to new tasks
+      if (!initial && separateTasks && assignedIds.length > 1) payload._split = true;
+      await onSubmit(payload);
+    } catch (err) {
+      nameModeration.capture(err);
+      descriptionModeration.capture(err);
     }
-
-    // "Separate task for each person" only applies to new tasks
-    if (!initial && separateTasks && assignedIds.length > 1) payload._split = true;
-    onSubmit(payload);
   }
 
   return (
@@ -151,19 +164,23 @@ export default function TaskForm({ members, initial, defaultAssigneeIds, onSubmi
         <input
           className="grow"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => { setName(e.target.value); nameModeration.setError(""); }}
+          onBlur={() => nameModeration.check(name).catch(() => {})}
           placeholder="Task name (required)"
           autoFocus
         />
         <IconPicker value={icon} onChange={setIcon} />
       </div>
+      <FieldError message={nameModeration.error} />
 
       <textarea
         value={description}
-        onChange={(e) => setDescription(e.target.value)}
+        onChange={(e) => { setDescription(e.target.value); descriptionModeration.setError(""); }}
+        onBlur={() => descriptionModeration.check(description).catch(() => {})}
         placeholder="Description / details (optional)"
         rows={2}
       />
+      <FieldError message={descriptionModeration.error} />
 
       <div className="row wrap" style={{ gap: "1rem", alignItems: "flex-start" }}>
         <div className="grow" style={{ minWidth: 280, display: "grid", gap: "0.75rem", alignContent: "start" }}>

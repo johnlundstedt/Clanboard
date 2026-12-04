@@ -4,9 +4,11 @@ import Avatar from "../../components/Avatar.jsx";
 import PasswordInput from "../../components/PasswordInput.jsx";
 import {
   getMembers, createMember, updateMember, deleteMember, unlockMember, resetMemberPassword, uploadPhoto,
-  getRoles,
+  getRoles, getAdminModules, getMemberModules, setMemberModule,
 } from "../../api.js";
 import { usePolling } from "../../realtime.js";
+import FieldError from "../../components/FieldError.jsx";
+import { useModerationField } from "../../useModeration.js";
 
 // Manage household members: name, photo, birthday and gender, plus the role,
 // admin flag and optional email sign-in that decide what they can reach.
@@ -15,7 +17,6 @@ export default function MembersPanel() {
   const [roles, setRoles] = useState([]);
   const [editing, setEditing] = useState(null);
   const [showForm, setShowForm] = useState(false);
-  const [showSystemAccounts, setShowSystemAccounts] = useState(false);
 
   const refresh = useCallback(async () => {
     const [m, r] = await Promise.all([getMembers(), getRoles()]);
@@ -27,11 +28,8 @@ export default function MembersPanel() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  // System accounts (e.g. the kiosk / wall-display login) are hidden until the
-  // "Show system accounts" toggle is switched on.
-  const visibleMembers = showSystemAccounts
-    ? members
-    : members.filter((m) => !m.system_account);
+  const visibleMembers = members.filter((m) => !m.system_account && !m.is_kiosk);
+  const lastAdmin = visibleMembers.filter((m) => m.is_admin).length <= 1;
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
@@ -52,6 +50,7 @@ export default function MembersPanel() {
             key={editing?.id ?? "new"}
             roles={roles}
             initial={editing}
+            lastAdmin={lastAdmin && !!editing?.is_admin}
             onCancel={() => { setShowForm(false); setEditing(null); }}
             onSaved={refresh}
           />
@@ -60,10 +59,6 @@ export default function MembersPanel() {
 
       <div className="card">
         <h2 style={{ marginTop: 0, fontSize: "1.1rem" }}>Household members</h2>
-        <label className="row small" style={{ marginBottom: "0.6rem" }}>
-          <input type="checkbox" checked={showSystemAccounts} onChange={(e) => setShowSystemAccounts(e.target.checked)} />
-          Show wall display and system accounts
-        </label>
         <div style={{ display: "grid", gap: "0.4rem" }}>
           {visibleMembers.map((m) => (
             <div key={m.id} className="row" style={{ padding: "0.3rem 0" }}>
@@ -71,21 +66,18 @@ export default function MembersPanel() {
               <div className="grow">
                 <strong>{m.name}</strong>
                 {m.is_admin && <span className="badge" style={{ marginLeft: "0.4rem" }}>admin</span>}
-                {m.is_kiosk && <span className="badge" style={{ marginLeft: "0.4rem" }}>kiosk</span>}
                 {m.login_enabled && <span className="badge" style={{ marginLeft: "0.4rem" }}>login</span>}
                 {m.locked && <span className="badge amber" style={{ marginLeft: "0.4rem" }}>locked</span>}
                 {m.role_id && <span className="badge" style={{ marginLeft: "0.4rem" }}>{roleName(m, roles)}</span>}
                 {isBirthdayToday(m.birthday) && <span className="badge amber" style={{ marginLeft: "0.4rem" }}>🎂 today</span>}
                 <div className="small muted" style={{ display: "flex", flexWrap: "wrap", columnGap: "0.4rem" }}>
-                  {m.system_account
-                    ? "system account"
-                    : [
-                        m.email
-                          ? <span className="hide-narrow">Email {m.email}</span>
-                          : m.login_enabled ? "no email set" : null,
-                        m.login_enabled && m.must_change_password ? "must change password" : null,
-                        m.birthday ? `Birthday ${formatBirthday(m.birthday)} · age ${calculateAge(m.birthday)}` : null,
-                      ].filter(Boolean).map((node, i) => <span key={i}>{node}</span>)}
+                  {[
+                    m.email
+                      ? <span className="hide-narrow">Email {m.email}</span>
+                      : m.login_enabled ? "no email set" : null,
+                    m.login_enabled && m.must_change_password ? "must change password" : null,
+                    m.birthday ? `Birthday ${formatBirthday(m.birthday)} · age ${calculateAge(m.birthday)}` : null,
+                  ].filter(Boolean).map((node, i) => <span key={i}>{node}</span>)}
                 </div>
               </div>
               {m.locked && (
@@ -105,18 +97,15 @@ function roleName(member, roles) {
   return roles.find((r) => r.id === member.role_id)?.name || "";
 }
 
-function MemberForm({ roles, initial, onCancel, onSaved }) {
+function MemberForm({ roles, initial, lastAdmin, onCancel, onSaved }) {
   const [name, setName] = useState(initial?.name || "");
   const [birthday, setBirthday] = useState(initial?.birthday || "");
   const [gender, setGender] = useState(initial?.gender || "");
   const [roleId, setRoleId] = useState(initial?.role_id || "");
   const [isAdmin, setIsAdmin] = useState(!!initial?.is_admin);
   const [theme, setTheme] = useState(initial?.theme || "system");
-  // The kiosk and system-account flags are two views of one choice: what this
-  // account is, rather than anything about a person.
-  const [accountType, setAccountType] = useState(
-    initial?.system_account ? "system" : initial?.is_kiosk ? "wall" : "person"
-  );
+  const [modules, setModules] = useState([]);
+  const [moduleOverrides, setModuleOverrides] = useState({});
   const [password, setPassword] = useState("");
   const [loginEnabled, setLoginEnabled] = useState(!!initial?.login_enabled);
   const [email, setEmail] = useState(initial?.email || "");
@@ -128,11 +117,9 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
   const galleryRef = useRef(null);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const advancedRef = useRef(null);
+  const nameModeration = useModerationField("name");
 
-  // Only a person has a birthday, a photo, a gender and a role — a wall display
-  // or system account is just a name that signs in on the device.
-  const isPerson = accountType === "person";
+  const isPerson = true;
   // Admin is the role that reviews other people's tasks. Someone who already
   // holds it keeps the switch even under a role that can't review, so the flag
   // is never cleared out from under them.
@@ -212,13 +199,20 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
     }
   }, [cameraOpen]);
 
-  // A non-person account has almost nothing left to edit, so open Advanced on
-  // mount to show where the account type lives. Set once: after that the
-  // disclosure is the user's to fold away.
   useEffect(() => {
-    if (advancedRef.current) advancedRef.current.open = !isPerson;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    let live = true;
+    Promise.all([
+      getAdminModules(),
+      initial ? getMemberModules(initial.id) : Promise.resolve({ overrides: {} }),
+    ])
+      .then(([available, current]) => {
+        if (!live) return;
+        setModules(available);
+        setModuleOverrides(current.overrides || {});
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [initial]);
 
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -230,30 +224,34 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
     if (!name.trim()) return;
     const payload = {
       name,
-      // Switching away from Person clears the personal fields rather than
-      // leaving them stranded on a wall display (a birthday there would show up
-      // in the dashboard's birthday list).
-      birthday: isPerson ? birthday || null : null,
-      gender: isPerson ? gender || null : null,
-      role_id: isPerson && roleId ? Number(roleId) : null,
-      photo_url: isPerson ? photoUrl || null : null,
-      is_admin: isPerson && isAdmin,
-      is_kiosk: accountType === "wall",
-      system_account: accountType === "system",
-      // Applies to every account type: on a wall display it's how the screen
-      // picks light or dark, and "system" keeps it in step with the display.
+      birthday: birthday || null,
+      gender: gender || null,
+      role_id: roleId ? Number(roleId) : null,
+      photo_url: photoUrl || null,
+      is_admin: isAdmin,
       theme,
-      login_enabled: isPerson && loginEnabled,
-      // The email is kept even with login off, so the address doesn't have to
-      // be retyped the day sign-in is switched back on.
+      login_enabled: loginEnabled,
       email: email.trim() || null,
       ...(password ? { password } : {}),
     };
-    if (initial) await updateMember(initial.id, payload);
-    else await createMember(payload);
-    onCancel();
-    onSaved();
-    window.dispatchEvent(new Event("fh:user-changed"));
+    try {
+      await nameModeration.check(name);
+      let saved = initial;
+      if (initial) await updateMember(initial.id, payload);
+      else saved = await createMember(payload);
+      if (saved?.id) {
+        await Promise.all(
+          Object.entries(moduleOverrides)
+            .filter(([, enabled]) => enabled !== undefined)
+            .map(([module, enabled]) => setMemberModule(saved.id, module, enabled))
+        );
+      }
+      onCancel();
+      onSaved();
+      window.dispatchEvent(new Event("fh:user-changed"));
+    } catch (err) {
+      nameModeration.capture(err);
+    }
   }
 
   async function handleResetPassword() {
@@ -354,10 +352,12 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
                 <input
                   id="member-name"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => { setName(e.target.value); nameModeration.setError(""); }}
+                  onBlur={() => nameModeration.check(name).catch(() => {})}
                   required
                   autoFocus
                 />
+                <FieldError message={nameModeration.error} />
               </div>
 
               {isPerson ? (
@@ -438,8 +438,9 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
               <Switch
                 checked={isAdmin}
                 onChange={setIsAdmin}
+                disabled={!!lastAdmin}
                 label="Admin"
-                hint="Full access everywhere, including settings."
+                hint={lastAdmin ? "At least one admin must remain in the clan." : "Full access everywhere, including settings."}
               />
             )}
           </section>
@@ -499,31 +500,43 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
         )}
       </div>
 
-      <details className="advanced" ref={advancedRef}>
-        <summary><span className="form-legend">Advanced</span></summary>
-        <div className="advanced-body">
-          <div className="form-field">
-            <label htmlFor="member-account-type">Account type</label>
-            <select
-              id="member-account-type"
-              value={accountType}
-              onChange={(e) => setAccountType(e.target.value)}
-            >
-              <option value="person">Person</option>
-              <option value="wall">Wall display</option>
-              <option value="system">System</option>
-            </select>
-            <span className="form-hint">
-              A wall display or system account has no birthday, photo, gender or
-              role, and never signs in with an email.
-            </span>
+      {initial && (
+        <details className="advanced">
+          <summary><span className="form-legend">Module access</span></summary>
+          <div className="advanced-body">
+            {modules.map((mod) => (
+              <div className="form-field" key={mod.name}>
+                <label htmlFor={`member-module-${mod.name}`}>{mod.navLabel || mod.name}</label>
+                <select
+                  id={`member-module-${mod.name}`}
+                  value={
+                    moduleOverrides[mod.name] === true
+                      ? "on"
+                      : moduleOverrides[mod.name] === false
+                        ? "off"
+                        : "inherit"
+                  }
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setModuleOverrides((prev) => ({
+                      ...prev,
+                      [mod.name]: value === "on" ? true : value === "off" ? false : null,
+                    }));
+                  }}
+                >
+                  <option value="inherit">Inherit</option>
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
+                </select>
+              </div>
+            ))}
           </div>
-        </div>
-      </details>
+        </details>
+      )}
 
       <div className="form-actions">
         {initial && (
-          <button type="button" className="danger" onClick={handleDelete}>Delete member</button>
+          <button type="button" className="danger" disabled={!!lastAdmin} title={lastAdmin ? "At least one admin must remain in the clan." : undefined} onClick={handleDelete}>Delete member</button>
         )}
         <span className="spacer" />
         <button type="button" onClick={onCancel}>Cancel</button>
@@ -563,13 +576,14 @@ function MemberForm({ roles, initial, onCancel, onSaved }) {
 
 // Toggle switch standing in for a checkbox: a target worth touching, and
 // unambiguous about being on or off.
-function Switch({ checked, onChange, label, hint }) {
+function Switch({ checked, onChange, disabled, label, hint }) {
   return (
     <div className="form-field">
       <label className="switch">
         <input
           type="checkbox"
           role="switch"
+          disabled={!!disabled}
           checked={!!checked}
           onChange={(e) => onChange(e.target.checked)}
         />

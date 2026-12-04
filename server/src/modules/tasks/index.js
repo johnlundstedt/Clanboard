@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { notifyTasks } from "../../web/events.js";
-import { containerDb } from "../../core/container-db.js";
-import { numParam, readJson, requireCap, respond } from "../../web/helpers.js";
+import { getContainerDb } from "../../core/container-db.js";
+import { getDb, getScope, numParam, readJson, requireScopeCap, respond } from "../../web/helpers.js";
 import { requireAdmin } from "../../web/security.js";
 import * as core from "../../core/tasks.js";
 import { ensureTaskOccurrencesTable } from "./task-occurrences-table.js";
@@ -141,31 +141,31 @@ const app = new Hono();
 // --- Feature flag (admin-managed via /admin/settings) ------------------------
 // Whether categories are enabled for the household. Any authenticated user can
 // read this so the task form can adapt.
-app.get("/settings", (c) => respond(c, () => core.taskSettings(containerDb)));
+app.get("/settings", (c) => respond(c, () => core.taskSettings(getDb(c), getScope(c).clanId)));
 
 // --- Task categories (admin-managed) -----------------------------------------
-app.get("/categories", (c) => respond(c, () => core.listCategories(containerDb)));
+app.get("/categories", (c) => respond(c, () => core.listCategories(getDb(c), getScope(c).clanId)));
 
 app.post("/categories", requireAdmin, (c) =>
   respond(c, async () => {
-    const category = await core.createCategory(containerDb, await readJson(c));
-    notifyTasks();
+    const category = await core.createCategory(getDb(c), await readJson(c), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return category;
   }, { status: 201 })
 );
 
 app.patch("/categories/:id", requireAdmin, (c) =>
   respond(c, async () => {
-    const category = await core.updateCategory(containerDb, numParam(c, "id"), await readJson(c));
-    notifyTasks();
+    const category = await core.updateCategory(getDb(c), numParam(c, "id"), await readJson(c), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return category;
   })
 );
 
 app.delete("/categories/:id", requireAdmin, (c) =>
   respond(c, async () => {
-    await core.deleteCategory(containerDb, numParam(c, "id"));
-    notifyTasks();
+    await core.deleteCategory(getDb(c), numParam(c, "id"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return null;
   }, { status: 204 })
 );
@@ -174,39 +174,39 @@ app.delete("/categories/:id", requireAdmin, (c) =>
 // List all tasks, optionally filtered to a single member's assignments
 // via ?user_id= (wall-display member view).
 app.get("/", (c) =>
-  respond(c, () => core.listTasks(containerDb, c.get("user"), { user_id: c.req.query("user_id"), timezone: c.get("timezone") }))
+  respond(c, () => core.listTasks(getDb(c), c.get("user"), { user_id: c.req.query("user_id"), timezone: c.get("timezone") }, getScope(c).clanId))
 );
 
 // Quick-add: name only, everything else optional/filled in later.
-app.post("/quick-add", requireCap(containerDb, "tasks", "create"), (c) =>
+app.post("/quick-add", requireScopeCap("tasks", "create"), (c) =>
   respond(c, async () => {
-    const task = await core.quickAddTask(containerDb, c.get("user"), await readJson(c));
-    notifyTasks();
+    const task = await core.quickAddTask(getDb(c), c.get("user"), await readJson(c), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return task;
   }, { status: 201 })
 );
 
 // Full create, for the detailed task form
-app.post("/", requireCap(containerDb, "tasks", "create"), (c) =>
+app.post("/", requireScopeCap("tasks", "create"), (c) =>
   respond(c, async () => {
-    const task = await core.createTask(containerDb, c.get("user"), await readJson(c));
-    notifyTasks();
+    const task = await core.createTask(getDb(c), c.get("user"), await readJson(c), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return task;
   }, { status: 201 })
 );
 
 app.patch("/:id/complete", (c) =>
   respond(c, async () => {
-    const out = await core.completeTask(containerDb, c.get("user"), numParam(c, "id"), c.get("timezone"));
-    notifyTasks();
+    const out = await core.completeTask(getDb(c), c.get("user"), numParam(c, "id"), c.get("timezone"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
 
 app.patch("/:id/uncomplete", (c) =>
   respond(c, async () => {
-    const out = await core.uncompleteTask(containerDb, c.get("user"), numParam(c, "id"), c.get("timezone"));
-    notifyTasks();
+    const out = await core.uncompleteTask(getDb(c), c.get("user"), numParam(c, "id"), c.get("timezone"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
@@ -216,49 +216,49 @@ app.patch("/:id/uncomplete", (c) =>
 // core by assertCanComplete), so no extra cap is layered on here.
 app.patch("/:id/skip", (c) =>
   respond(c, async () => {
-    const out = await core.skipTask(containerDb, c.get("user"), numParam(c, "id"), c.get("timezone"));
-    notifyTasks();
+    const out = await core.skipTask(getDb(c), c.get("user"), numParam(c, "id"), c.get("timezone"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
 
-app.patch("/:id/review", requireCap(containerDb, "tasks", "review"), (c) =>
+app.patch("/:id/review", requireScopeCap("tasks", "review"), (c) =>
   respond(c, async () => {
-    const out = await core.reviewTask(containerDb, c.get("user"), numParam(c, "id"), c.get("timezone"));
-    notifyTasks();
+    const out = await core.reviewTask(getDb(c), c.get("user"), numParam(c, "id"), c.get("timezone"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
 
-app.patch("/:id/unreview", requireCap(containerDb, "tasks", "review"), (c) =>
+app.patch("/:id/unreview", requireScopeCap("tasks", "review"), (c) =>
   respond(c, async () => {
-    const out = await core.unreviewTask(containerDb, c.get("user"), numParam(c, "id"), c.get("timezone"));
-    notifyTasks();
+    const out = await core.unreviewTask(getDb(c), c.get("user"), numParam(c, "id"), c.get("timezone"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
 
 app.patch("/:id/assign", (c) =>
   respond(c, async () => {
-    const out = await core.assignTask(containerDb, c.get("user"), numParam(c, "id"), await readJson(c));
-    notifyTasks();
+    const out = await core.assignTask(getDb(c), c.get("user"), numParam(c, "id"), await readJson(c), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
 
 // Patch task details (name, description, due_at, etc.)
-app.patch("/:id", requireCap(containerDb, "tasks", "edit"), (c) =>
+app.patch("/:id", requireScopeCap("tasks", "edit"), (c) =>
   respond(c, async () => {
-    const out = await core.updateTask(containerDb, c.get("user"), numParam(c, "id"), await readJson(c));
-    notifyTasks();
+    const out = await core.updateTask(getDb(c), c.get("user"), numParam(c, "id"), await readJson(c), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return out;
   })
 );
 
-app.delete("/:id", requireCap(containerDb, "tasks", "delete"), (c) =>
+app.delete("/:id", requireScopeCap("tasks", "delete"), (c) =>
   respond(c, async () => {
-    await core.deleteTask(containerDb, c.get("user"), numParam(c, "id"));
-    notifyTasks();
+    await core.deleteTask(getDb(c), c.get("user"), numParam(c, "id"), getScope(c).clanId);
+    notifyTasks(getScope(c).clanId);
     return null;
   }, { status: 204 })
 );
@@ -266,14 +266,14 @@ app.delete("/:id", requireCap(containerDb, "tasks", "delete"), (c) =>
 // Dashboard helper: tasks "due today or overdue" plus unassigned tasks.
 app.get("/today", (c) =>
   respond(c, () =>
-    core.tasksToday(containerDb, c.req.query("date") || undefined, c.get("timezone"))
+    core.tasksToday(getDb(c), c.req.query("date") || undefined, c.get("timezone"), getScope(c).clanId)
   )
 );
 
 // Per-day instance audit: every scheduled occurrence for a date, completed or
 // not. Foundation for the "review yesterday's tasks" view.
 app.get("/history", (c) =>
-  respond(c, () => core.taskOccurrenceHistory(containerDb, c.req.query("date") || undefined, c.get("timezone")))
+  respond(c, () => core.taskOccurrenceHistory(getDb(c), c.req.query("date") || undefined, c.get("timezone"), getScope(c).clanId))
 );
 
 export default {
@@ -285,7 +285,7 @@ export default {
     {
       name: "materialize-task-occurrences",
       intervalMs: 30 * 60 * 1000,
-      run: () => core.materializeTaskOccurrences(containerDb),
+      run: (clanId) => core.materializeTaskOccurrences(getContainerDb(), { clanId }),
     },
   ],
 };

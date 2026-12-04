@@ -2,8 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Sunrise, Sandwich, CookingPot, Apple, CalendarDays } from "lucide-react";
 import Avatar from "../../components/Avatar.jsx";
 import { TaskIcon } from "../../components/IconPicker.jsx";
+import { HolidayIcon } from "../../components/HolidayIcons.jsx";
 import { getDashboard, quickAddTask, completeTask, uncompleteTask } from "../../api.js";
 import { usePolling } from "../../realtime.js";
+import FieldError from "../../components/FieldError.jsx";
+import { maskModeratedText } from "../../moderation.js";
+import { useModerationField } from "../../useModeration.js";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MEAL_SLOTS = [
@@ -57,13 +61,15 @@ function groupByDay(events) {
 // time comes from the server-stamped local_time; the raw slice is only a
 // fallback for an older payload.
 function EventRow({ e }) {
+  const summary = maskModeratedText(e.summary, e.summary_flagged);
+  const location = maskModeratedText(e.location, e.location_flagged);
   return (
     <div className="cal-sched-evt">
       <span className="dot" style={{ background: e.color || "var(--accent)" }} />
       <span className="time">{e.all_day ? "All-day" : e.local_time || (e.start_at || "").slice(11, 16)}</span>
       <span className="grow">
-        {e.summary}
-        {e.location && <span className="small muted"> · {e.location}</span>}
+        {summary}
+        {location && <span className="small muted"> · {location}</span>}
       </span>
     </div>
   );
@@ -89,6 +95,7 @@ function formatTemp(day, kind) {
 export default function DashboardPage({ user, memberId, member, onOpenMemberTasks, onOpenTask }) {
   const [data, setData] = useState(null);
   const [quick, setQuick] = useState("");
+  const quickModeration = useModerationField("name");
 
   const adult = !!user?.is_admin;
   const caps = user?.caps?.tasks || {};
@@ -126,9 +133,14 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
 
   async function handleQuickAdd() {
     if (!quick.trim()) return;
-    await quickAddTask(quick, memberId ? [memberId] : undefined);
-    setQuick("");
-    refresh();
+    try {
+      await quickModeration.check(quick);
+      await quickAddTask(quick, memberId ? [memberId] : undefined);
+      setQuick("");
+      refresh();
+    } catch (err) {
+      quickModeration.capture(err);
+    }
   }
 
   async function toggleTask(task) {
@@ -152,7 +164,7 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
   const memberName = memberId
     ? member?.name?.split(" ")[0] || data.children?.[0]?.child?.name?.split(" ")[0] || "there"
     : user?.is_kiosk
-      ? `${user.family_name || "Clanboard"} Clan`
+      ? user.clan_name || "Clanboard"
       : user?.name?.split(" ")[0] || "there";
 
   const childRows = (data.children || []).filter((c) => c.todays.length > 0);
@@ -260,7 +272,8 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
             <input
               className="grow"
               value={quick}
-              onChange={(e) => setQuick(e.target.value)}
+              onChange={(e) => { setQuick(e.target.value); quickModeration.setError(""); }}
+              onBlur={() => quickModeration.check(quick).catch(() => {})}
               onKeyDown={(e) => e.key === "Enter" && handleQuickAdd()}
               placeholder="Quick add a task… (e.g. Take out the trash)"
             />
@@ -268,6 +281,7 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
               Add
             </button>
           </div>
+          <FieldError message={quickModeration.error} />
         </div>
       )}
 
@@ -345,6 +359,28 @@ export default function DashboardPage({ user, memberId, member, onOpenMemberTask
               <strong>{b.name}</strong>
               <span className="muted small">
                 {b.days_until === 0 ? "today!" : `in ${b.days_until} day${b.days_until === 1 ? "" : "s"}`} · turning {b.turning_age}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Holidays */}
+      {(data.upcomingHolidays || []).length > 0 && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Holidays</h2>
+          {data.upcomingHolidays.map((h) => (
+            <div key={h.id} className="row" style={{ padding: "0.3rem 0" }}>
+              <HolidayIcon name={h.name} icon={h.icon} />
+              <strong className="grow">{h.name}</strong>
+              <span className="muted small">
+                {h.days_until === 0
+                  ? "today!"
+                  : h.days_until === 1
+                    ? "tomorrow"
+                    : `in ${h.days_until} days`}
+                {" · "}
+                {new Date(`${h.date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
               </span>
             </div>
           ))}

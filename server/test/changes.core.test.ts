@@ -82,4 +82,30 @@ describe("ChangeLog", () => {
     expect(pollAfter.tables).toContain("tasks");
     expect(pollAfter.rev).toBe(mid);
   });
+
+  it("keeps revisions per clan so foreign changes do not advance a cursor", () => {
+    const alpha = log.snapshot({}, 1);
+    const beta = log.snapshot({}, 2);
+
+    log.record("tasks", 2);
+    const alphaPoll = log.snapshot({ since: alpha.rev, sinceEpoch: alpha.epoch }, 1);
+    expect(alphaPoll.tables).toEqual([]);
+    expect(alphaPoll.rev).toBe(alpha.rev);
+
+    const betaPoll = log.snapshot({ since: beta.rev, sinceEpoch: beta.epoch }, 2);
+    expect(betaPoll.tables).toContain("tasks");
+    expect(betaPoll.rev).toBeGreaterThan(beta.rev);
+
+    log.record("lists", 1);
+    expect(log.snapshot({ since: alpha.rev, sinceEpoch: alpha.epoch }, 1).tables).toContain("lists");
+  });
+
+  it("tags entries with their clan for tenant-scoped polling", () => {
+    const anchor = log.snapshot({}, 3);
+    log.record("dashboard", 3);
+    const snap = log.snapshot({ since: anchor.rev, sinceEpoch: anchor.epoch }, 3);
+    expect(snap.tables).toContain("dashboard");
+    expect(log.currentRev(3)).toBe(anchor.rev + 1);
+    expect(log.currentRev(4)).toBe(0);
+  });
 });

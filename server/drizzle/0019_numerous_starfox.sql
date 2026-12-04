@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX `idx_kiosk_devices_token_hash` ON `kiosk_devices` (`token_hash`) WHERE "kiosk_devices"."token_hash" IS NOT NULL;

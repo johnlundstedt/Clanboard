@@ -21,4 +21,5 @@ ENV NODE_ENV=production
 ENV DATA_DIR=/app/data
 EXPOSE 3001
 
-CMD ["node", "server/src/index.js"]
+WORKDIR /app/server
+CMD ["node", "--import", "tsx", "src/index.ts"]
