@@ -435,7 +435,7 @@ function TaskRow({
   const dueDate = task.due_at ? task.due_at.slice(0, 10) : null;
   const overdue = !!dueDate && dueDate < today && !task.completed_at;
   const daysOverdue = overdue ? daysBetween(today, dueDate) : 0;
-  const awaitingReview = task.completed_at && task.requires_adult_review && !task.reviewed_at;
+  const awaitingReview = !!(task.completed_at && task.requires_adult_review && !task.reviewed_at);
   const fullyDone = isFullyDone(task);
 
   const speechSupported = isSpeechSupported();
@@ -480,7 +480,7 @@ function TaskRow({
         </span>
       )}
           {task.category_name && <span className="badge" style={{ background: "var(--badge-green-bg)", color: "var(--badge-green-fg)" }}>{task.category_name}</span>}
-          {task.requires_adult_review && (
+          {!!task.requires_adult_review && (
             fullyDone
               ? <span className="badge green">reviewed ✓</span>
               : awaitingReview

@@ -9,6 +9,7 @@ const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const source = readFileSync(join(srcDir, "api.js"), "utf8");
 const sessionSource = readFileSync(join(srcDir, "session.js"), "utf8");
 const appSource = readFileSync(join(srcDir, "App.jsx"), "utf8");
+const kioskSource = readFileSync(join(srcDir, "KioskShell.jsx"), "utf8");
 
 assert.equal((source.match(/\bfetch\(/g) || []).length, 1, "all requests go through req()");
 assert(!/X-Clan|clan-id/i.test(source), "no client-supplied clan header");
@@ -60,6 +61,7 @@ assert(
 assert(!/verificationDone|verifyEmail|resendVerification|signup\/verify|signup\/resend/.test(appSource));
 assert(!appSource.includes("Sign in to continue."));
 assert(!appSource.includes("Clan {user.clan_id}"), "header must not expose the clan id");
+assert(!kioskSource.includes("user.clan_id"), "kiosk header must not expose the clan id");
 assert(appSource.includes("<strong>{user.name}</strong>"), "header shows the signed-in user's name");
 assert(appSource.includes('<span className="small muted">{user.clan_name}</span>'));
 assert(appSource.includes("onboarding_required"), "session flow carries the onboarding signal");

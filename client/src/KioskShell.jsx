@@ -175,7 +175,6 @@ export default function KioskShell({ user, onLogout }) {
         <span className="nav-actions">
           <span className="nav-clan" title={`Active clan: ${user.clan_name}`}>
             <strong>{user.clan_name}</strong>
-            <span className="small muted">Clan {user.clan_id}</span>
           </span>
           <button className="navlink" title="Log out" onClick={async () => { await logout(); onLogout(); }}>
             <LogOut size={32} />
