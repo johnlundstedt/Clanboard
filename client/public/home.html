@@ -72,13 +72,14 @@
     </a>
     <div class="navlinks">
       <a href="#features">Features</a>
+      <a href="#tour">Tour</a>
       <a href="#how">How it works</a>
       <a href="#pricing">Pricing</a>
       <a href="#faq">FAQ</a>
     </div>
     <div class="nav-cta">
       <a class="btn btn-ghost" href="/app/login">Log in</a>
-      <a class="btn btn-primary btn-sm" href="/app/signup">Start free trial</a>
+      <a class="btn btn-primary btn-sm" href="/app/signup"><span class="cta-long">Start free trial</span><span class="cta-short">Sign up</span></a>
     </div>
   </nav>
 </header>
@@ -97,15 +98,8 @@
         <p class="fine">No credit card required · Works on phones, tablets and computers</p>
       </div>
       <div class="hero-art">
-        <figure class="tablet" role="img" aria-label="Clanboard wall display showing today's calendar, chores, dinner plan, shopping list and birthday countdowns">
-          <div class="screen" aria-hidden="true">
-            <div class="screen-top"><b>Tuesday, March 10</b><span>54° Partly cloudy</span></div>
-            <div class="tile t-blue"><strong>Today</strong><span><b>7:30</b> School drop-off</span><span><b>4:00</b> Ava · Soccer practice</span><span><b>6:30</b> Family dinner</span></div>
-            <div class="tile t-green"><strong>Chores</strong><span>✓ Leo · Feed the dog</span><span>○ Ava · Empty dishwasher</span><span>○ Dad · Take out recycling</span></div>
-            <div class="tile t-amber"><strong>Dinner this week</strong><span>Tue · Chicken tacos</span><span>Wed · Leftovers</span><span>Thu · Pasta bake</span></div>
-            <div class="tile t-purple"><strong>Groceries</strong><span>Tortillas · Avocados</span><span>Milk · Penne · Mozzarella</span><span style="color:#4b5563">+ 6 more</span></div>
-            <div class="countdowns"><span>Leo's birthday · 5 days</span><span>Easter · 26 days</span></div>
-          </div>
+        <figure class="tablet">
+          <img src="/screenshots/kiosk.webp" width="1600" height="1000" fetchpriority="high" alt="Clanboard on a wall tablet: today's breakfast, lunch, dinner and snack, and each family member's chores with a progress bar, beside a column of family member photos to switch between">
         </figure>
       </div>
     </div>
@@ -161,12 +155,59 @@
     </div>
   </section>
 
+  <section class="tour" id="tour" aria-labelledby="tour-h">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 class="h2" id="tour-h">See it in action.</h2>
+        <p class="lead">These are real screens from the Clanboard demo. <a href="https://demo.clanboard.app/app/login">Try the live demo</a> and click around for yourself.</p>
+      </div>
+      <div class="tour-rows">
+        <div class="tour-row">
+          <div class="tour-copy">
+            <span class="eyebrow">Tasks</span>
+            <h3>Chores everyone can see</h3>
+            <p>Each task shows who it’s for, when it’s due and how often it repeats. Filter by family member, flag the ones a grown-up should check, and tap the speaker to hear a task read aloud.</p>
+          </div>
+          <figure class="shot browser"><img src="/screenshots/desktop-tasks.webp" width="1600" height="908" loading="lazy" decoding="async" alt="Tasks page listing today's outstanding chores such as Feed the dog and Pack school backpacks, each with its repeat schedule, category, due time and the family member it's for"></figure>
+        </div>
+        <div class="tour-row">
+          <div class="tour-copy">
+            <span class="eyebrow">Shopping lists</span>
+            <h3>A list for every store</h3>
+            <p>Keep a separate list for each store. Anyone in the family can add to it from their phone, and at the store shopping mode goes full screen so you can check things off as you go.</p>
+          </div>
+          <figure class="shot phone"><img src="/screenshots/phone-lists.webp" width="600" height="1022" loading="lazy" decoding="async" alt="Shopping list on a phone with unchecked items such as whole milk, eggs and paper towels, and a checked-off item crossed out"></figure>
+        </div>
+        <div class="tour-row">
+          <div class="tour-copy">
+            <span class="eyebrow">Meal plan</span>
+            <h3>The whole week on one grid</h3>
+            <p>Plan breakfast, lunch, dinner and snacks for every day of the week. Tap a slot and type. Today’s meals show up on everyone’s dashboard and on the wall display.</p>
+          </div>
+          <figure class="shot browser"><img src="/screenshots/desktop-meals.webp" width="1600" height="738" loading="lazy" decoding="async" alt="Weekly meal plan grid with breakfast, lunch, dinner and snack for Monday through Sunday, with today highlighted"></figure>
+        </div>
+        <div class="tour-row">
+          <div class="tour-copy">
+            <span class="eyebrow">Admin</span>
+            <h3>Set up the family your way</h3>
+            <p>Add family members with a photo and birthday, and give each one a role that decides what they can see and do. Choose who signs in with their own email, pair wall displays and connect Google Calendars, all from one place.</p>
+          </div>
+          <figure class="shot browser"><img src="/screenshots/desktop-admin.webp" width="1600" height="626" loading="lazy" decoding="async" alt="Admin members page listing each family member with their role, such as Parent, Older Kids or Younger Kids, their birthday and an Edit button"></figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="devices" aria-labelledby="devices-h">
     <div class="wrap">
       <div class="sec-head">
         <h2 class="h2" id="devices-h">On the wall, in your pocket, at your desk.</h2>
         <p class="lead">Clanboard is a progressive web app, so the same account works everywhere. Each screen is laid out for how you use it.</p>
       </div>
+      <figure class="duo">
+        <div class="shot browser"><img src="/screenshots/desktop-dashboard.webp" width="1600" height="857" loading="lazy" decoding="async" alt="Clanboard dashboard in a desktop browser showing today's meals and each family member's task progress"></div>
+        <div class="shot phone"><img src="/screenshots/phone-dashboard.webp" width="600" height="1022" loading="lazy" decoding="async" alt="The same dashboard on a phone"></div>
+      </figure>
       <div class="grid">
         <div class="dev"><span class="eyebrow">Wall display</span><h3>The family command center</h3><p>Mount any tablet in the kitchen or hallway. A full-screen, always-on view of today, chores and dinner. Kids tap to hear a chore read aloud and check it off themselves.</p></div>
         <div class="dev"><span class="eyebrow">Phone</span><h3>The list that’s with you at the store</h3><p>Add to the grocery list the moment you run out, see who’s picking up whom, and switch to shopping mode in the store: full screen, and your screen stays on.</p></div>
